@@ -6,6 +6,8 @@ recheck also covers optional dependencies and missed events. Pending workloads
 are rechecked after ten seconds. A CR status update alone does not trigger a
 workload rollout. API-defaulted fields and unrelated annotations are preserved.
 Resources controlled by a different object are rejected rather than stolen.
+On upgrade, existing workloads receive their first managed-field record while
+retaining unrelated annotations; subsequent no-op reconciles do not rewrite it.
 
 `Available=True` and each backend's Ready flag require the current Deployment
 and DaemonSet generations to have completed rollouts. Zero eligible DaemonSet

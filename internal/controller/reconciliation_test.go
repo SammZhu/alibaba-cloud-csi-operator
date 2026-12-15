@@ -198,3 +198,35 @@ func TestRequestedSnapshotMissingAPIIsDegraded(t *testing.T) {
 	}
 	t.Fatal("missing snapshot API was not surfaced in status")
 }
+
+func TestAdoptingExistingWorkloadRecordsManagedFields(t *testing.T) {
+	ctx := context.Background()
+	s := newScheme(t)
+	cr := defaultCR()
+	cr.UID = "ours"
+	c := fake.NewClientBuilder().WithScheme(s).Build()
+	r := &AlibabaCloudCSIDriverReconciler{Client: c, Scheme: s}
+	if err := r.ensureDiskControllerDeployment(ctx, cr, "plugin:v1"); err != nil {
+		t.Fatal(err)
+	}
+	d := &appsv1.Deployment{}
+	key := client.ObjectKey{Namespace: operatorNamespace, Name: "csi-disk-controller"}
+	if err := c.Get(ctx, key, d); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate upgrading an older deployment which has unrelated annotations but
+	// no managed-manifest record. Its unchanged spec must still acquire a record.
+	d.Annotations = map[string]string{"external.example/keep": "yes"}
+	if err := c.Update(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ensureDiskControllerDeployment(ctx, cr, "plugin:v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, key, d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Annotations[managedManifestAnnotation] == "" || d.Annotations["external.example/keep"] != "yes" {
+		t.Fatalf("existing workload adoption lost field ownership: %v", d.Annotations)
+	}
+}

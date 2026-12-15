@@ -156,9 +156,13 @@ func (r *AlibabaCloudCSIDriverReconciler) createOrUpdate(ctx context.Context, cr
 		}
 		merged := mergeManifest(current, desired, previous).(map[string]interface{})
 		meta := merged["metadata"].(map[string]interface{})
-		a, _ := meta["annotations"].(map[string]interface{})
-		if a == nil {
-			a = map[string]interface{}{}
+		// The merge can preserve an unmanaged annotation map by reference.
+		// Copy it before adding our record so the no-op comparison still sees
+		// the unmodified current object, especially on first-time adoption.
+		existingAnnotations, _ := meta["annotations"].(map[string]interface{})
+		a := map[string]interface{}{}
+		for k, v := range existingAnnotations {
+			a[k] = v
 		}
 		a[managedManifestAnnotation] = string(manifest)
 		meta["annotations"] = a

@@ -21,7 +21,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -113,7 +115,8 @@ var (
 // AlibabaCloudCSIDriverReconciler reconciles a AlibabaCloudCSIDriver object
 type AlibabaCloudCSIDriverReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	APIReader client.Reader
+	Scheme    *runtime.Scheme
 	// Config is the manager's rest.Config. sccAvailable() uses it to build a
 	// fresh discovery client when the cached RESTMapper misses the SCC API, so a
 	// stale/incomplete cached discovery (e.g. after an operator restart under node
@@ -174,7 +177,7 @@ func (r *AlibabaCloudCSIDriverReconciler) Reconcile(ctx context.Context, req ctr
 		if err := r.ensureDiskDriver(ctx, &cr); err != nil {
 			reconcileErr = fmt.Errorf("disk driver: %w", err)
 		} else {
-			diskReady = true
+			diskReady, reconcileErr = r.workloadsReady(ctx, "csi-disk-controller", "csi-disk-node")
 		}
 	}
 
@@ -184,44 +187,82 @@ func (r *AlibabaCloudCSIDriverReconciler) Reconcile(ctx context.Context, req ctr
 		if err := r.ensureNASDriver(ctx, &cr); err != nil {
 			reconcileErr = fmt.Errorf("nas driver: %w", err)
 		} else {
-			nasReady = true
+			nasReady, reconcileErr = r.workloadsReady(ctx, "csi-nas-controller", "csi-nas-node")
 		}
 	}
 
 	// 4. OSS driver (Phase 3 — not yet implemented).
 	ossReady := false
 	if reconcileErr == nil && cr.Spec.OSS.Enabled {
-		log.Info("OSS CSI driver requested but not yet implemented — skipping")
+		reconcileErr = fmt.Errorf("OSS CSI mounting is unsupported; use OSS through OADP for backup")
 	}
 
 	// 5. Update status.
 	allReady := (!cr.Spec.Disk.Enabled || diskReady) && (!cr.Spec.NAS.Enabled || nasReady)
-	patch := client.MergeFrom(cr.DeepCopy())
+	patchBase := cr.DeepCopy()
+	patch := client.MergeFrom(patchBase)
 	cr.Status.ObservedGeneration = cr.Generation
 	cr.Status.DiskDriverReady = diskReady
 	cr.Status.NASDriverReady = nasReady
 	cr.Status.OSSDriverReady = ossReady
 	cr.Status.Conditions = buildConditions(allReady, reconcileErr)
-	if err := r.Status().Patch(ctx, &cr, patch); err != nil {
-		log.Error(err, "failed to update status")
+	for i := range cr.Status.Conditions {
+		for _, old := range patchBase.Status.Conditions {
+			if cr.Status.Conditions[i].Type == old.Type && cr.Status.Conditions[i].Status == old.Status {
+				cr.Status.Conditions[i].LastTransitionTime = old.LastTransitionTime
+			}
+		}
+	}
+	if !reflect.DeepEqual(patchBase.Status, cr.Status) {
+		if err := r.Status().Patch(ctx, &cr, patch); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
-	return ctrl.Result{}, reconcileErr
+	if reconcileErr != nil {
+		return ctrl.Result{}, reconcileErr
+	}
+	delay := 2 * time.Minute
+	if !allReady {
+		delay = 10 * time.Second
+	}
+	return ctrl.Result{RequeueAfter: delay}, nil
 }
 
-// SetupWithManager sets up the controller with the Manager.
-//
-// We intentionally do NOT Own() the created workloads. The apply helpers write
-// them unconditionally every reconcile; with an Owns() watch active (now that the
-// objects carry owner references) that self-triggers a reconcile hot loop and the
-// racing updates conflict. Owner references still drive garbage collection on CR
-// deletion — that does not need a watch. Reconciles are driven by the CR itself;
-// resource self-healing on drift would require idempotent (diff-aware) applies.
+// SetupWithManager observes both desired configuration and managed resources.
 func (r *AlibabaCloudCSIDriverReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.APIReader = mgr.GetAPIReader()
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&csiv1alpha1.AlibabaCloudCSIDriver{}).
-		Named("alibabacloudcsidriver").
-		Complete(r)
+		Owns(&appsv1.Deployment{}).Owns(&appsv1.DaemonSet{}).
+		Owns(&corev1.ServiceAccount{}).Owns(&rbacv1.ClusterRole{}).
+		Owns(&rbacv1.ClusterRoleBinding{}).Owns(&storagev1.CSIDriver{}).
+		Owns(&storagev1.StorageClass{}).
+		Named("alibabacloudcsidriver").Complete(r)
+}
+
+// workloadsReady checks rollout status, not just successful object writes.
+func (r *AlibabaCloudCSIDriverReconciler) workloadsReady(ctx context.Context, deployment, daemonset string) (bool, error) {
+	d := &appsv1.Deployment{}
+	ds := &appsv1.DaemonSet{}
+	reader := r.APIReader
+	if reader == nil {
+		reader = r.Client
+	}
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: operatorNamespace, Name: deployment}, d); err != nil {
+		return false, err
+	}
+	if err := reader.Get(ctx, client.ObjectKey{Namespace: operatorNamespace, Name: daemonset}, ds); err != nil {
+		return false, err
+	}
+	desired := int32(1)
+	if d.Spec.Replicas != nil {
+		desired = *d.Spec.Replicas
+	}
+	return desired > 0 && d.Status.ObservedGeneration >= d.Generation &&
+		d.Status.UpdatedReplicas == desired && d.Status.AvailableReplicas == desired && d.Status.Replicas == desired &&
+		ds.Status.ObservedGeneration >= ds.Generation && ds.Status.DesiredNumberScheduled > 0 &&
+		ds.Status.UpdatedNumberScheduled == ds.Status.DesiredNumberScheduled && ds.Status.NumberReady == ds.Status.DesiredNumberScheduled && ds.Status.NumberAvailable == ds.Status.DesiredNumberScheduled, nil
 }
 
 // ── RBAC ────────────────────────────────────────────────────────────────────────
@@ -254,7 +295,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureServiceAccount(ctx context.Conte
 			Namespace: operatorNamespace,
 		},
 	}
-	return r.createOrAdopt(ctx, cr, sa)
+	return r.createOrUpdate(ctx, cr, sa)
 }
 
 func (r *AlibabaCloudCSIDriverReconciler) ensureClusterRole(ctx context.Context, cr *csiv1alpha1.AlibabaCloudCSIDriver) error {
@@ -289,7 +330,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureClusterRole(ctx context.Context,
 			{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 		},
 	}
-	return r.createOrAdopt(ctx, cr, role)
+	return r.createOrUpdate(ctx, cr, role)
 }
 
 func (r *AlibabaCloudCSIDriverReconciler) ensureClusterRoleBinding(ctx context.Context, cr *csiv1alpha1.AlibabaCloudCSIDriver) error {
@@ -298,7 +339,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureClusterRoleBinding(ctx context.C
 		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: "alibaba-cloud-csi-role"},
 		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: serviceAccountName, Namespace: operatorNamespace}},
 	}
-	return r.createOrAdopt(ctx, cr, crb)
+	return r.createOrUpdate(ctx, cr, crb)
 }
 
 // ensureSCCBinding grants the CSI ServiceAccount the privileged SCC required
@@ -313,7 +354,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureSCCBinding(ctx context.Context, 
 		},
 		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: serviceAccountName, Namespace: operatorNamespace}},
 	}
-	return r.createOrAdopt(ctx, cr, crb)
+	return r.createOrUpdate(ctx, cr, crb)
 }
 
 // sccAvailable reports whether the cluster serves the OpenShift
@@ -467,7 +508,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureDiskCSIDriver(ctx context.Contex
 			SELinuxMount:   &seLinuxMount,
 		},
 	}
-	return r.createOrAdopt(ctx, cr, obj)
+	return r.createOrUpdate(ctx, cr, obj)
 }
 
 func (r *AlibabaCloudCSIDriverReconciler) ensureDiskControllerDeployment(ctx context.Context, cr *csiv1alpha1.AlibabaCloudCSIDriver, pluginImage string) error {
@@ -799,7 +840,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureNASCSIDriver(ctx context.Context
 			SELinuxMount:   &seLinuxMount,
 		},
 	}
-	return r.createOrAdopt(ctx, cr, obj)
+	return r.createOrUpdate(ctx, cr, obj)
 }
 
 func (r *AlibabaCloudCSIDriverReconciler) ensureNASControllerDeployment(ctx context.Context, cr *csiv1alpha1.AlibabaCloudCSIDriver, pluginImage string) error {
@@ -1077,8 +1118,8 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureNASStorageClass(ctx context.Cont
 // ── VolumeSnapshotClass ──────────────────────────────────────────────────────────
 
 // ensureVolumeSnapshotClass creates a VolumeSnapshotClass for the given driver.
-// The function gracefully skips creation if the snapshot.storage.k8s.io CRDs are
-// not installed on the cluster (returns nil instead of an error).
+// An explicitly enabled snapshot feature requires its API; missing CRDs are
+// surfaced as a reconciliation error instead of reporting the feature available.
 //
 // Only the disk driver is wired to call this (see ensureDiskDriver). The NAS CSI
 // driver does not implement CreateSnapshot upstream, so no NAS snapshot class is
@@ -1114,9 +1155,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureVolumeSnapshotClass(ctx context.
 
 	if err := r.Client.Create(ctx, u); err != nil {
 		if apimeta.IsNoMatchError(err) {
-			// snapshot.storage.k8s.io CRDs are not installed — skip silently.
-			logf.FromContext(ctx).Info("VolumeSnapshot CRDs not found, skipping VolumeSnapshotClass", "class", className)
-			return nil
+			return fmt.Errorf("snapshot support requested but VolumeSnapshotClass API is unavailable: %w", err)
 		}
 		if apierrors.IsAlreadyExists(err) {
 			return nil
@@ -1247,13 +1286,17 @@ func buildConditions(allReady bool, err error) []csiv1alpha1.CSIDriverCondition 
 		}
 	}
 	avail := "False"
+	progressing := "True"
+	reason := "Reconciling"
 	if allReady {
 		avail = "True"
+		progressing = "False"
+		reason = "AsExpected"
 	}
 	return []csiv1alpha1.CSIDriverCondition{
-		{Type: csiv1alpha1.ConditionAvailable, Status: avail, Reason: "AsExpected", LastTransitionTime: now},
+		{Type: csiv1alpha1.ConditionAvailable, Status: avail, Reason: reason, LastTransitionTime: now},
 		{Type: csiv1alpha1.ConditionDegraded, Status: "False", Reason: "AsExpected", LastTransitionTime: now},
-		{Type: csiv1alpha1.ConditionProgressing, Status: "False", Reason: "AsExpected", LastTransitionTime: now},
+		{Type: csiv1alpha1.ConditionProgressing, Status: progressing, Reason: reason, LastTransitionTime: now},
 	}
 }
 
@@ -1292,27 +1335,6 @@ func (r *AlibabaCloudCSIDriverReconciler) createOrAdopt(ctx context.Context, cr 
 			return err
 		}
 		return r.Update(ctx, existing)
-	})
-}
-
-// createOrUpdate creates the object (owned by cr) if it does not exist, or
-// replaces it if it does — writing the owner reference either way, which also
-// adopts an existing object left by a pre-owner-reference operator version.
-func (r *AlibabaCloudCSIDriverReconciler) createOrUpdate(ctx context.Context, cr *csiv1alpha1.AlibabaCloudCSIDriver, obj client.Object) error {
-	if err := controllerutil.SetControllerReference(cr, obj, r.Scheme); err != nil {
-		return err
-	}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing := obj.DeepCopyObject().(client.Object)
-		err := r.Get(ctx, client.ObjectKeyFromObject(obj), existing)
-		if err != nil {
-			if apierrors.IsNotFound(err) {
-				return r.Create(ctx, obj)
-			}
-			return err
-		}
-		obj.SetResourceVersion(existing.GetResourceVersion())
-		return r.Update(ctx, obj)
 	})
 }
 

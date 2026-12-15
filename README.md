@@ -122,13 +122,13 @@ spec:
         effect: NoSchedule
 ```
 
-> **Before you apply this CR**, know that the operator reports `Available=True`
-> even when the driver can't actually provision. The common gotchas — it only
-> provisions on **Alibaba Cloud ECS nodes** (off-cloud, PVCs stay `Pending`);
-> `defaultStorageClass: true` can collide with an existing cluster-default
-> StorageClass; a `replicas: 2` controller keeps one Pod `Pending` on a
-> single-node cluster; the CR is **cluster-scoped** so `namespace` is ignored —
-> are covered in [QUICKSTART § Use it for real](docs/QUICKSTART.md#2-use-it-for-real).
+> `Available=True` now requires enabled controller Deployments and node DaemonSets
+> to finish their current rollouts. With no eligible nodes or cloud access the CR
+> remains `Available=False`, `Progressing=True`. This is component readiness;
+> validate real PVC provisioning and I/O separately. The operator watches managed
+> workloads and RBAC, repairs drift, and periodically rechecks dependencies.
+> See [operations and recovery](docs/OPERATIONS.md) and
+> [QUICKSTART](docs/QUICKSTART.md) before installing.
 
 ## Authentication
 
@@ -144,23 +144,30 @@ ecs:CreateAutoSnapshotPolicy, ecs:ApplyAutoSnapshotPolicy, ecs:DeleteAutoSnapsho
 ecs:DescribeAutoSnapshotPolicyEx, ecs:ModifyDiskAttribute
 ```
 
-## OLM Install (via CatalogSource)
+## Install on OpenShift
 
-Apply these manifests at install-time (or via `extraManifests` in install-config):
+For the full platform, use the companion alibaba-openshift Ansible
+`site-post.yml` entry point; it installs this operator and its CR from the sibling
+checkout. See [QUICKSTART](docs/QUICKSTART.md#2-use-it-for-real).
 
-```bash
-# 1. CatalogSource — register the operator catalog
-kubectl apply -f 04-csi-catalogsource.yaml
+For an existing cluster's lower-level manifest deployment, the paths below exist
+in this repository. They use the operator image tag in config/manager; they do
+not build the current checkout. Publish/select your tested operator image before
+using this path for a source upgrade.
 
-# 2. OperatorGroup — scope to kube-system
-kubectl apply -f 04-csi-operatorgroup.yaml
-
-# 3. Subscription — trigger OLM install
-kubectl apply -f 04-csi-subscription.yaml
-
-# 4. CR — configure the CSI driver (after operator Pod is Running)
-kubectl apply -f 04-csi-driver-cr.yaml
+```sh
+kubectl apply -k config/default
+kubectl -n alibaba-cloud-csi-operator-system rollout status \
+  deployment/alibaba-cloud-csi-operator-controller-manager --timeout=180s
+kubectl apply -f config/samples/csi_v1alpha1_alibabacloudcsidriver.yaml
+kubectl get alibabacloudcsidriver cluster -o yaml
 ```
+
+The OLM bundle/catalog is a separate release path described in
+[RELEASE.md](RELEASE.md). This repository does not contain the historical
+`04-csi-*.yaml` install files; those old commands must not be copied from a
+standalone checkout. Do not install both OLM and the direct/Ansible deployment
+against the same resources.
 
 ## Build
 
@@ -211,7 +218,7 @@ Four tiers, fastest first:
 | Tier | Command | Needs | Covers |
 |------|---------|-------|--------|
 | **Unit** | `go test ./internal/...` | nothing (fake client) | reconcile helpers, claim-property-sets, conditions |
-| **kind smoke** | `make test-kind-smoke` | kind + docker/podman + go | runs the operator out-of-cluster against a real API server, applies a CR, and asserts it creates the CSIDriver objects, StorageClasses (incl. the Block VM class), disk+NAS controller Deployments + node DaemonSets, RBAC, the disk VolumeSnapshotClass (and **no** NAS one), and `status` Available/Ready. **Hermetic — no Alibaba cloud.** Runs in CI. |
+| **kind smoke** | `make test-kind-smoke` | kind + docker/podman + go | runs the operator out-of-cluster against a real API server, applies a CR, and asserts it creates the CSIDriver objects, StorageClasses (incl. the Block VM class), disk+NAS controller Deployments + node DaemonSets, RBAC, the disk VolumeSnapshotClass (and **no** NAS one), and `status` pending without cloud. **Hermetic — no Alibaba cloud.** Runs in CI. |
 | **e2e** | `make test-e2e` | kind + image build | operator-sdk scaffold e2e (operator deploys in-cluster, metrics endpoint) |
 | **live** | n/a (manual) | real OpenShift on Alibaba | actual PVC / NAS / snapshot provisioning against the cloud (tracked as #32-34) |
 

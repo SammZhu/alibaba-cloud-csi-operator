@@ -11,7 +11,7 @@
 #                StorageClasses (incl. the Block volumeMode VM class), the disk +
 #                NAS controller Deployments and node DaemonSets, the shared RBAC,
 #                and the disk VolumeSnapshotClass.
-#   [status]     the CR reports DiskDriverReady / NASDriverReady / Available=True.
+#   [status]     the CR reports workloads pending (kind cannot run Alibaba CSI).
 #
 # HERMETIC: no Alibaba AK/SK, no real volumes are provisioned. The CSI driver
 # pods themselves will NOT become Ready in kind (no cloud, no /dev) — this test
@@ -25,7 +25,8 @@
 #   KEEP_CLUSTER=1 hack/kind-smoke.sh   # leave the cluster + operator up to debug
 set -euo pipefail
 
-CLUSTER="csi-op-smoke"
+CLUSTER="${KIND_CLUSTER_NAME:-csi-op-smoke}"
+CLUSTER_CREATED=0
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 KUBECONFIG_FILE="$(mktemp -t csi-op-smoke-kubeconfig.XXXXXX)"
@@ -44,7 +45,7 @@ cleanup() {
     echo "  operator log: $OPERATOR_LOG"
     echo "  delete with: kind delete cluster --name $CLUSTER"
   else
-    kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
+    if [[ "$CLUSTER_CREATED" == "1" ]]; then kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true; fi
     rm -f "$KUBECONFIG_FILE" "$OPERATOR_LOG"
   fi
   exit $rc
@@ -64,7 +65,12 @@ fi
 echo "kind: $(kind version 2>/dev/null)   kubectl: $(kubectl version --client -o yaml 2>/dev/null | awk '/gitVersion/{print $2; exit}')"
 
 # ---- kind cluster ----------------------------------------------------------
+if kind get clusters 2>/dev/null | grep -Fxq "$CLUSTER"; then
+  echo "ERROR: cluster '$CLUSTER' already exists; set KIND_CLUSTER_NAME to an unused name" >&2
+  exit 1
+fi
 echo "==> creating kind cluster '$CLUSTER'"
+CLUSTER_CREATED=1
 kind create cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG_FILE" --wait 120s
 
 # ---- CRDs ------------------------------------------------------------------
@@ -119,11 +125,11 @@ spec:
 CR
 
 # ---- wait for reconcile ----------------------------------------------------
-echo "==> waiting for status Available=True"
+echo "==> waiting for reconciliation (Available=False without cloud)"
 avail=""
 for _ in $(seq 1 30); do
   avail="$(kubectl get alicsid cluster -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || true)"
-  [[ "$avail" == "True" ]] && break
+  if [[ "$avail" == "False" ]] && kubectl -n kube-system get deployment csi-nas-controller >/dev/null 2>&1 && kubectl -n kube-system get daemonset csi-nas-node >/dev/null 2>&1; then break; fi
   sleep 2
 done
 
@@ -164,12 +170,42 @@ if [[ "$SNAP_OK" == "1" ]]; then
   have volumesnapshotclass alibaba-cloud-nas-snapclass 2>/dev/null && bad "unexpected NAS VolumeSnapshotClass" || ok "no NAS VolumeSnapshotClass (correct)"
 fi
 
+echo "[assert] automatic workload recovery"
+old_uid="$(kubectl -n kube-system get deployment csi-disk-controller -o jsonpath='{.metadata.uid}')"
+expected_image="$(kubectl -n kube-system get deployment csi-disk-controller -o jsonpath='{.spec.template.spec.containers[0].image}')"
+kubectl -n kube-system delete deployment csi-disk-controller --wait=true >/dev/null
+new_uid=""
+for _ in $(seq 1 30); do
+  new_uid="$(kubectl -n kube-system get deployment csi-disk-controller -o jsonpath='{.metadata.uid}' 2>/dev/null || true)"
+  [[ -n "$new_uid" && "$new_uid" != "$old_uid" ]] && break
+  sleep 2
+done
+[[ -n "$new_uid" && "$new_uid" != "$old_uid" ]] && ok "deleted Deployment recreated" || bad "Deployment was not recreated"
+kubectl -n kube-system set image deployment/csi-disk-controller csi-plugin=invalid.example/test:drift >/dev/null
+actual_image=""
+for _ in $(seq 1 30); do
+  actual_image="$(kubectl -n kube-system get deployment csi-disk-controller -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+  [[ "$actual_image" == "$expected_image" ]] && break
+  sleep 2
+done
+[[ "$actual_image" == "$expected_image" ]] && ok "managed image drift repaired" || bad "managed image drift was not repaired"
+
 echo "[assert] CR status"
-[[ "$avail" == "True" ]] && ok "Available=True" || bad "Available=$avail (expected True)"
+[[ "$avail" == "False" ]] && ok "Available=False without cloud" || bad "Available=$avail (expected False)"
 dr="$(kubectl get alicsid cluster -o jsonpath='{.status.diskDriverReady}' 2>/dev/null || true)"
 nr="$(kubectl get alicsid cluster -o jsonpath='{.status.nasDriverReady}' 2>/dev/null || true)"
-[[ "$dr" == "true" ]] && ok "diskDriverReady=true" || bad "diskDriverReady=$dr"
-[[ "$nr" == "true" ]] && ok "nasDriverReady=true" || bad "nasDriverReady=$nr"
+dr="${dr:-false}" # optional boolean fields serialize false as absent
+[[ "$dr" == "false" ]] && ok "diskDriverReady=false" || bad "diskDriverReady=$dr"
+nr="${nr:-false}"
+[[ "$nr" == "false" ]] && ok "nasDriverReady=false" || bad "nasDriverReady=$nr"
+
+# Only this operator writes the CR status. Repeated pending observations must
+# settle instead of writing fresh transition timestamps on every reconcile.
+sleep 2
+rv1="$(kubectl get alicsid cluster -o jsonpath='{.metadata.resourceVersion}')"
+sleep 2
+rv2="$(kubectl get alicsid cluster -o jsonpath='{.metadata.resourceVersion}')"
+[[ "$rv1" == "$rv2" ]] && ok "pending status writes settle" || bad "pending status keeps changing without a CR change"
 
 echo
 if [[ "$fail" == "0" ]]; then

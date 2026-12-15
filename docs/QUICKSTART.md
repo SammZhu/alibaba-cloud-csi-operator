@@ -34,7 +34,7 @@ You'll watch it print `✓` for each assertion and finish with
 |---|---|
 | `[install]` | the operator CRD + external-snapshotter CRDs apply; the manager starts and its cache syncs against a real API server. |
 | `[reconcile]` | applying the CR makes the operator create the `CSIDriver` objects, the StorageClasses (including the Block `volumeMode` VM class with the OKV virt-default annotation), the disk + NAS controller Deployments and node DaemonSets, the shared RBAC, and the disk `VolumeSnapshotClass` (and correctly **no** NAS one). |
-| `[status]` | the CR reports `diskDriverReady` / `nasDriverReady` / `Available=True`. |
+| `[status]` | the CR reports `diskDriverReady=false`, `nasDriverReady=false`, `Available=False`, `Progressing=True` because the cloud workloads cannot finish their rollouts. |
 
 > The CSI **driver pods** themselves won't become Ready in kind (no cloud, no
 > `/dev`) — the demo asserts the **operator** created and wired everything, which
@@ -56,53 +56,41 @@ also your local signal that a build is healthy.
 
 ## 2. Use it for real
 
-On a real OpenShift-on-Alibaba cluster the operator installs via **OLM** and the
-driver authenticates through the node **RAM role** (IMDSv2, no AK/SK).
+The recommended full-platform operation uses the companion Ansible project:
+from its `ansible/` directory run
+`ansible-playbook -i inventory.yml playbooks/site-post.yml`.
+It deploys this operator with the rest of the worker plane.
 
-```bash
-# 1. Install the operator via OLM (CatalogSource → OperatorGroup → Subscription):
-kubectl apply -f 04-csi-catalogsource.yaml
-kubectl apply -f 04-csi-operatorgroup.yaml
-kubectl apply -f 04-csi-subscription.yaml
+For lower-level maintenance of an existing cluster, from THIS repository's root:
 
-# 2. Once the operator Pod is Running, configure the driver with a CR:
-kubectl apply -f 04-csi-driver-cr.yaml
-
-# 3. Verify:
-kubectl get alicsid   # DISKREADY=true AVAILABLE=True (cluster-scoped — no -n)
+```sh
+# Uses the image tag in config/manager, not an automatic build of this checkout.
+kubectl apply -k config/default
+kubectl -n alibaba-cloud-csi-operator-system rollout status \
+  deployment/alibaba-cloud-csi-operator-controller-manager --timeout=180s
+kubectl apply -f config/samples/csi_v1alpha1_alibabacloudcsidriver.yaml
+kubectl get alicsid cluster -o yaml
 ```
 
-> **Gotchas when applying the CR** — the operator reports `Available=True` even
-> when these aren't met, so check them yourself:
+Edit the sample for your ECS RAM role, storage classes and node topology before
+applying it. Source changes take effect only after you build/publish and select
+the matching image. For OLM packaging see [RELEASE.md](../RELEASE.md); historical
+`04-csi-*.yaml` files are not in this checkout. Choose a single management path.
+
+> **Readiness and deployment considerations**
 >
-> - **Volumes are only provisioned on Alibaba Cloud ECS nodes.** The driver calls
->   ECS APIs through the node RAM role; **off** Alibaba Cloud (e.g. a laptop CRC)
->   the operator reconciles fine and reports `Available=True`, but PVCs stay
->   `Pending` — there is no cloud backend. Real provisioning needs ECS nodes
->   carrying the [RAM-role permissions](../README.md#authentication) below.
-> - **`defaultStorageClass: true` makes a cluster-default StorageClass.** If the
->   cluster already has one (e.g. CRC's `crc-csi-hostpath-provisioner`), you now
->   have *two* defaults — Kubernetes warns and PVCs without an explicit
->   `storageClassName` become ambiguous. Unset the old default, or set this to
->   `false`.
-> - **Single-node clusters:** the controller runs `replicas: 2` with pod
->   anti-affinity, so one replica stays `Pending` (two can't land on one node).
->   That's expected — the operator's `Available=True` is the health signal, not
->   controller Pod readiness. Drop to `replicas: 1` to silence it.
-> - **The CR is cluster-scoped** (`scope: Cluster`): a `namespace:` field is
->   ignored, and the driver always deploys into `kube-system` regardless.
-
-- **RAM permissions** the node role needs (attach/detach/create/resize/snapshot):
-  see the [README § Authentication](../README.md#authentication).
-- **What the operator manages, why the operator exists, and storage-service
-  scope** (disk/NAS core, OSS as backup-only): [README § Positioning](../README.md#positioning--driver-vs-operator)
-  and [§ Scope](../README.md#scope--alibaba-cloud-storage-service-coverage).
-- **Air-gap image strategy** and the three-layer build: [README § Build](../README.md#build).
-
-The full end-to-end install (cluster + this operator wired in at `site-post`) is
-driven by the `alibaba-openshift` ansible repo — see below.
-
----
+> - `Available=True` requires the enabled workloads to finish their current rollouts.
+>   This does not replace live PVC provisioning and I/O checks.
+> - Off Alibaba ECS, expect `Available=False` / `Progressing=True`; the drivers
+>   cannot use the ECS metadata service or cloud storage APIs.
+> - If another default StorageClass exists, set `defaultStorageClass: false` or
+>   explicitly choose which class should be default.
+> - For SNO, use `controller.replicas: 1` to reduce overhead. Anti-affinity is
+>   preferred, so it does not itself prevent two replicas sharing a node.
+> - The CR is cluster-scoped; omit namespace. Driver workloads run in kube-system.
+>
+> See [OPERATIONS.md](OPERATIONS.md) for drift recovery, health interpretation and
+> upgrade acceptance. Backend disable and safe uninstall remain separate work.
 
 ## 3. Which project do I need?
 

@@ -32,7 +32,7 @@ relationship as `aws-ebs-csi-driver-operator` ↔ `aws-ebs-csi-driver`.
 
 | | Upstream driver | This operator |
 |---|---|---|
-| Layer | Data plane (CSI gRPC) | Control plane (OLM lifecycle) |
+| Layer | Data plane (CSI gRPC) | Control plane (driver lifecycle; OLM packaging available) |
 | Responsibility | Talk to ECS/NAS APIs, mount volumes | Install / reconcile / upgrade the driver on OpenShift |
 
 Why it must exist: AWS / Azure / GCP / vSphere all ship a first-party CSI operator inside OpenShift,
@@ -92,7 +92,6 @@ apiVersion: csi.alibabacloud.com/v1alpha1
 kind: AlibabaCloudCSIDriver
 metadata:
   name: cluster          # singleton, always use this name
-  namespace: kube-system
 spec:
   disk:
     enabled: true
@@ -173,7 +172,7 @@ against the same resources.
 
 ### Prerequisites
 
-- Go 1.26+
+- Go 1.26.12+ (matches go.mod and the patched builder)
 - operator-sdk v1.42.2
 - Docker / Podman
 

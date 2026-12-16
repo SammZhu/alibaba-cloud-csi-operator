@@ -24,3 +24,9 @@ with tempfile.TemporaryDirectory() as tmp:
         "push origin HEAD:refs/heads/candidate/csi-v1.2.3-1-2"]
     assert any(x.startswith("pr create --repo SammZhu/alibaba-openshift --base main")
                and "--draft" in x for x in calls)
+
+ci = Path(".github/workflows/ci.yaml").read_text()
+for artifact, parameter in [("operator", "release"), ("bundle", "bundle"), ("catalog", "catalog")]:
+    assert f"--digestfile=/tmp/{artifact}.digest" in ci
+    assert f"needs.container-build.outputs.{artifact}" in job
+    assert f"{parameter}_digest=${parameter.upper()}_DIGEST" in job

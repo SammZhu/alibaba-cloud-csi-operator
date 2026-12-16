@@ -141,6 +141,10 @@ jobs:
   # PFLT_PYXIS_API_TOKEN + PFLT_CERTIFICATION_PROJECT_ID for preflight submission.
   container-build:
     name: Build & Preflight (podman)
+    outputs:
+      operator: ${{ steps.publish.outputs.operator }}
+      bundle: ${{ steps.publish.outputs.bundle }}
+      catalog: ${{ steps.publish.outputs.catalog }}
     runs-on: ubuntu-latest
     needs: build-test
     permissions:
@@ -276,6 +280,7 @@ jobs:
       # every main commit). The bundle must be pushed before catalog-build, which
       # runs `opm index add --bundles <bundle image>` against the registry.
       - name: Pin bundle + build/push bundle & catalog (release only)
+        id: publish
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
@@ -298,8 +303,15 @@ jobs:
             --repo "$IMG_REPO" --digest "$DIGEST"
           echo "OPERATOR_IMG_REPO=$IMG_REPO" >> "$GITHUB_ENV"
           echo "OPERATOR_DIGEST=$DIGEST"     >> "$GITHUB_ENV"
-          make bundle-build bundle-push
-          make catalog-build catalog-push BUNDLE_IMGS=${{ steps.tags.outputs.bundle_img }}
+          make bundle-build
+          podman push --digestfile=/tmp/bundle.digest ${{ steps.tags.outputs.bundle_img }}
+          make catalog-build BUNDLE_IMGS=${{ steps.tags.outputs.bundle_img }}
+          podman push --digestfile=/tmp/catalog.digest ${{ steps.tags.outputs.catalog_img }}
+          for artifact in operator bundle catalog; do
+            digest=$(cat "/tmp/$artifact.digest")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "$artifact=$digest" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Commit the re-pinned bundle back to main (release only)
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && env.OPERATOR_DIGEST != ''
@@ -393,10 +405,14 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           RELEASE_SHA: ${{ github.sha }}
+          RELEASE_DIGEST: ${{ needs.container-build.outputs.operator }}
+          BUNDLE_DIGEST: ${{ needs.container-build.outputs.bundle }}
+          CATALOG_DIGEST: ${{ needs.container-build.outputs.catalog }}
         run: |
           python3 -m pip install ansible-core
           ansible-playbook -i localhost, ansible/playbooks/propose-component.yml \
-            -e component=csi -e "release_tag=$TAG" -e "release_sha=$RELEASE_SHA"
+            -e component=csi -e "release_tag=$TAG" -e "release_sha=$RELEASE_SHA" \
+            -e "release_digest=$RELEASE_DIGEST" -e "bundle_digest=$BUNDLE_DIGEST" -e "catalog_digest=$CATALOG_DIGEST"
 
       - name: Open a draft for combination testing
         if: steps.guard.outputs.ok == 'true'

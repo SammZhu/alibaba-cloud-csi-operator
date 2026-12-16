@@ -241,6 +241,11 @@ Four tiers, fastest first:
 | **e2e** | `make test-e2e` | kind + image build | operator-sdk scaffold e2e (operator deploys in-cluster, metrics endpoint) |
 | **live** | n/a (manual) | real OpenShift on Alibaba | actual PVC / NAS / snapshot provisioning against the cloud (tracked as #32-34) |
 
+The default `make test-kind-smoke` also holds a disk Deployment in deletion,
+adds a late claim and checks that the registration survives while NAS stays active.
+See [operations](docs/OPERATIONS.md#acceptance-after-upgrading-the-operator)
+for release digest checks and diagnostics.
+
 The kind smoke is the practical "does the operator actually work" gate: it exercises
 the real reconcile loop end-to-end without any cloud credentials. The CSI driver Pods
 themselves won't become Ready in kind (no cloud, no `/dev`) — that is the live tier's job.

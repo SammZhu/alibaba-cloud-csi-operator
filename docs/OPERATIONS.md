@@ -1,5 +1,9 @@
 # CSI reconciliation and recovery
 
+Before deploying v0.1.15, compare existing disk and NAS workloads to the CR.
+Resolve unintended enabled=false settings first. After rollout, verify the
+protection finalizer and current observedGeneration before any retirement.
+
 The CR is the desired configuration. Owned Deployments, DaemonSets, RBAC,
 ServiceAccounts and CSIDriver objects are watched and repaired; a two-minute
 recheck also covers optional dependencies and missed events. Pending workloads

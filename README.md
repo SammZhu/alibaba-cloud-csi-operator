@@ -1,5 +1,11 @@
 # alibaba-cloud-csi-operator
 
+**Operator v0.1.15** ships Linux amd64 images on Quay under
+`quay.io/samzhu/alibaba-cloud-csi-operator` with the same tag for the
+`-bundle` and `-catalog` repositories. The upstream plugin stays at v1.35.3.
+Review [backend retirement](docs/OPERATIONS.md#disable-and-uninstall) before
+upgrading. Disabled backends can now lose their owned classes and workloads.
+
 OLM Operator that installs and manages [Alibaba Cloud CSI Driver](https://github.com/kubernetes-sigs/alibaba-cloud-csi-driver)
 on OpenShift clusters running in **External Platform** mode.
 
@@ -216,7 +222,7 @@ make catalog-build catalog-push \
 ```bash
 make generate manifests   # regenerate DeepCopy + CRDs
 make fmt vet              # format and vet
-go test ./...             # run unit tests (no envtest required)
+go test ./api/... ./cmd/... ./internal/...   # unit tests without the e2e suite
 ```
 
 ## Testing

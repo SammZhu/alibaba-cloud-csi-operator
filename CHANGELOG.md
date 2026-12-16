@@ -6,6 +6,16 @@ semantic versioning within the `v0.1.x` line.
 
 ## [Unreleased]
 
+## [v0.1.15] — 2026-12-16
+
+- Report actual rollout status, repair drift and pass driver settings through extraEnv.
+- Reconcile mutable StorageClass settings. Use new names for immutable changes.
+- Drain consumers before disabling a driver. Disabling now removes owned backend
+  resources. Verify the protection finalizer before uninstalling. See [operations](docs/OPERATIONS.md).
+- Update Go and dependencies. Publish operator, bundle and catalog together.
+  CSI plugin v1.35.3 stays unchanged. Community catalog publication is separate.
+
+
 ## [v0.1.14]
 - **Backport the fixes to OpenShift 4.15–4.20** (bundle-metadata only; operand image
   is byte-identical to v0.1.13, same digest — no rebuild). Until now the fixes only

@@ -4,7 +4,10 @@
 `quay.io/samzhu/alibaba-cloud-csi-operator` with the same tag for the
 `-bundle` and `-catalog` repositories. The upstream plugin stays at v1.35.3.
 Review [backend retirement](docs/OPERATIONS.md#disable-and-uninstall) before
-upgrading. Disabled backends can now lose their owned classes and workloads.
+upgrading. The source on this branch adds asynchronous retirement beyond
+v0.1.15. Check the current generation and condition reasons. During
+`Draining` or `Uninstalling`, keep the operator running and leave finalizers intact.
+A successful delete request alone does not confirm removal.
 
 OLM Operator that installs and manages [Alibaba Cloud CSI Driver](https://github.com/kubernetes-sigs/alibaba-cloud-csi-driver)
 on OpenShift clusters running in **External Platform** mode.
@@ -137,7 +140,10 @@ spec:
 
 ## Authentication
 
-The operator uses **RAM Role Instance Principal** — no AK/SK required:
+The public-cloud sample uses the ECS instance RAM role. On Apsara, use the
+platform's Phase 08 credential settings and [rotation procedure](docs/OPERATIONS.md#credential-rotation).
+For instance roles:
+
 - ECS nodes must have a RAM Role attached with disk-related permissions.
 - The CSI driver fetches temporary tokens from the ECS instance metadata endpoint automatically.
 
@@ -248,9 +254,8 @@ KEEP_CLUSTER=1 ./hack/kind-smoke.sh  # leave it up to inspect (prints KUBECONFIG
 ## Status
 
 ```
-$ kubectl get alicsid -n kube-system
-NAME      DISKREADY   AVAILABLE   AGE
-cluster   true        True        5m
+$ kubectl get alicsid cluster -o jsonpath='{.status.conditions[?(@.type=="Available")].status}{"\n"}'
+True
 ```
 
 ## License

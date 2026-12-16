@@ -241,14 +241,43 @@ func (r *AlibabaCloudCSIDriverReconciler) Reconcile(ctx context.Context, req ctr
 		reconcileErr = r.lifecycle(ctx, &cr)
 	}
 	// 5. Update status.
-	allReady := (!cr.Spec.Disk.Enabled || diskReady) && (!cr.Spec.NAS.Enabled || nasReady)
+	draining := reconcileErr == errDraining
+	if draining {
+		reconcileErr = nil
+	}
+	allReady := !draining && (!cr.Spec.Disk.Enabled || diskReady) && (!cr.Spec.NAS.Enabled || nasReady)
 	patchBase := cr.DeepCopy()
-	patch := client.MergeFrom(patchBase)
+	patch := client.MergeFromWithOptions(patchBase, client.MergeFromWithOptimisticLock{})
 	cr.Status.ObservedGeneration = cr.Generation
 	cr.Status.DiskDriverReady = diskReady
 	cr.Status.NASDriverReady = nasReady
 	cr.Status.OSSDriverReady = ossReady
 	cr.Status.Conditions = buildConditions(allReady, reconcileErr)
+	// Keep the Degraded reason compatible with v0.1.15 clients. Surface
+	// lifecycle via Available/Progressing without a CRD migration.
+	phase := ""
+	_, held := reconcileErr.(consumerBlock)
+	switch {
+	case held:
+		phase = "Blocked"
+	case reconcileErr != nil:
+		phase = "Degraded"
+	case deleting:
+		phase = "Uninstalling"
+	case draining:
+		phase = "Draining"
+	case allReady && !cr.Spec.Disk.Enabled && !cr.Spec.NAS.Enabled:
+		phase = "Disabled"
+	case allReady:
+		phase = "Enabled"
+	}
+	if phase != "" {
+		for i := range cr.Status.Conditions {
+			if cr.Status.Conditions[i].Type != csiv1alpha1.ConditionDegraded {
+				cr.Status.Conditions[i].Reason = phase
+			}
+		}
+	}
 	for i := range cr.Status.Conditions {
 		for _, old := range patchBase.Status.Conditions {
 			if cr.Status.Conditions[i].Type == old.Type && cr.Status.Conditions[i].Status == old.Status {
@@ -302,7 +331,7 @@ func (r *AlibabaCloudCSIDriverReconciler) workloadsReady(ctx context.Context, de
 	if d.Spec.Replicas != nil {
 		desired = *d.Spec.Replicas
 	}
-	return desired > 0 && d.Status.ObservedGeneration >= d.Generation &&
+	return d.DeletionTimestamp.IsZero() && ds.DeletionTimestamp.IsZero() && desired > 0 && d.Status.ObservedGeneration >= d.Generation &&
 		d.Status.UpdatedReplicas == desired && d.Status.AvailableReplicas == desired && d.Status.Replicas == desired &&
 		ds.Status.ObservedGeneration >= ds.Generation && ds.Status.DesiredNumberScheduled > 0 &&
 		ds.Status.UpdatedNumberScheduled == ds.Status.DesiredNumberScheduled && ds.Status.NumberReady == ds.Status.DesiredNumberScheduled && ds.Status.NumberAvailable == ds.Status.DesiredNumberScheduled, nil

@@ -1,6 +1,6 @@
 # CSI reconciliation and recovery
 
-Before deploying v0.1.15, compare existing disk and NAS workloads to the CR.
+Before upgrading from v0.1.15, compare existing disk and NAS workloads to the CR.
 Resolve unintended enabled=false settings first. After rollout, verify the
 protection finalizer and current observedGeneration before any retirement.
 
@@ -13,9 +13,9 @@ Resources controlled by a different object are rejected rather than stolen.
 On upgrade, existing workloads receive their first managed-field record while
 retaining unrelated annotations; subsequent no-op reconciles do not rewrite it.
 
-`Available=True` and each backend's Ready flag require the current Deployment
+`Available=True` requires every enabled backend's current Deployment
 and DaemonSet generations to have completed rollouts. Zero eligible DaemonSet
-nodes are not ready. `Progressing=True` means workloads are pending;
+nodes are not ready. `Progressing=True` covers rollout and pending retirement.
 `Degraded=True` reports reconciliation errors. Status-write errors are retried,
 and LastTransitionTime changes only when a condition's status changes.
 Optional backend Ready booleans may be omitted when false; Conditions remain
@@ -33,8 +33,7 @@ the OLM release packaging guide. Choose only one manager for the same resources.
 
 ```sh
 kubectl get alibabacloudcsidriver cluster -o yaml
-kubectl -n kube-system get deployment csi-disk-controller csi-nas-controller
-kubectl -n kube-system get daemonset csi-disk-node csi-nas-node
+kubectl -n kube-system get deployment,daemonset
 ```
 
 Only inspect enabled backends. Check image pulls, controller/node logs, RAM
@@ -52,6 +51,19 @@ On a dedicated test cluster, delete a driver Deployment and verify automatic
 recreation, change a managed image and verify restoration, then repeat a
 reconcile with no changes and confirm no extra rollout. Run the existing
 Ansible `13-csi-smoke.yml` for real storage acceptance.
+
+## Credential rotation
+
+On the platform, follow [Phase 08](https://github.com/SammZhu/alibaba-openshift/blob/f0715ae6b8f75743ca0c1230ffaf6954994282c4/docs/POST-INSTALL.md)
+with the updated installer. It puts Secret references and a non-sensitive
+`CSI_CREDENTIALS_REVISION` (Secret UID and resourceVersion) in `spec.extraEnv`.
+Only a pod template change triggers a rollout. Updating a Secret alone does
+not refresh an existing container's environment. For standalone installations
+update the referenced Secret in kube-system and change the revision in the
+managed CR. Never store keys in literal environment values. Check each enabled
+controller and node rollout, then verify I/O and snapshot recovery before
+retiring the previous credentials. When reverting to RAM roles remove both
+static references and the marker, then verify the new rollout.
 
 ## Change storage classes
 
@@ -76,6 +88,29 @@ to the operator's previous value is cleared. Inspect legacy CDI profiles and
 external classes separately. Turning off profile patching leaves CDI objects alone.
 
 ## Disable and uninstall
+
+The following condition reasons require an operator built from this branch.
+The v0.1.15 image predates the additional waits. Check observedGeneration
+against metadata.generation. Read the reason of Available and Progressing.
+
+| Reason | Meaning and action |
+|---|---|
+| Enabled | At least one backend is enabled and the desired rollouts have finished. |
+| Reconciling | An enabled workload is still rolling out. |
+| Blocked | A consumer or unresolved snapshot prevents retirement. Inspect the Degraded message. |
+| Draining | Owned workloads or driver resources remain. Wait for another live inventory. |
+| Disabled | Both backends are off and the managed backend resources have disappeared. Shared RBAC remains. |
+| Uninstalling | Deletion is pending, including any remaining owned RBAC. Wait for CR disappearance. |
+| Degraded | Inspect the API or reconciliation error before retrying. |
+
+While removal is pending, Available is False and Progressing is True.
+Available means that the requested state was reached, including when both
+backends are off. For partial retirement also verify the disabled backend’s
+resources are gone. The operator requests foreground deletion of its own
+children in stages, rechecking consumers on later passes. The CR itself
+must use background deletion. A new consumer can block further work but
+cannot cancel a deletion already accepted by Kubernetes.
+
 
 Back up the CR and data. Verify the protection finalizer in the output before
 proceeding. If absent, stop and upgrade the operator. List consumers across all
@@ -116,7 +151,7 @@ Use background deletion. Foreground cascading deletion can bypass protection
 by removing children early. A deletion request cannot be cancelled.
 
 ```sh
-kubectl delete alicsid cluster --cascade=background --timeout=120s
+kubectl delete alicsid cluster --cascade=background --wait=true --timeout=300s
 kubectl get csidriver,sc
 ```
 
@@ -128,3 +163,10 @@ method. Only for a dedicated direct installation with no other CRs, run
 the CRD and operator namespace. OLM users remove their Subscription and CSV
 instead. Keep shared credentials, namespace policies and external resources
 until separately audited. A later platform Phase 08 will reinstall the operator.
+
+
+### Offline regression
+
+Run `go test -count=1 ./internal/controller -run 'TestDelayedRetirement|TestProtection|TestCredentialRevisionRollout'`
+from the repository root. Fake clients hold workload, driver and service
+account finalizers, simulate a late PVC and resume across reconciler restarts. The credential test checks disk and NAS controllers and node plugins through rotation and rollback.

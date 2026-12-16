@@ -90,7 +90,7 @@ the matching image. For OLM packaging see [RELEASE.md](../RELEASE.md); historica
 > - The CR is cluster-scoped; omit namespace. Driver workloads run in kube-system.
 >
 > See [OPERATIONS.md](OPERATIONS.md) for drift recovery, health interpretation and
-> upgrade acceptance. Backend disable and safe uninstall remain separate work.
+> upgrade acceptance, class migration and protected removal. Verify the finalizer before deleting the CR.
 
 ## 3. Which project do I need?
 
@@ -107,3 +107,5 @@ Typical full-stack flow: `alibaba-openshift` installs the cluster and, as part o
 its `site-post` step, deploys the **worker provider** and **this CSI operator**
 onto it. If you're doing the whole thing, start at `alibaba-openshift`; if you
 already have a cluster and just need storage, you're in the right place.
+
+See [platform release review](../RELEASE.md#platform-release-review) before changing the deployed combination.

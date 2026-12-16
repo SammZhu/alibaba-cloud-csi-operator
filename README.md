@@ -143,6 +143,14 @@ ecs:CreateAutoSnapshotPolicy, ecs:ApplyAutoSnapshotPolicy, ecs:DeleteAutoSnapsho
 ecs:DescribeAutoSnapshotPolicyEx, ecs:ModifyDiskAttribute
 ```
 
+## Change storage or remove a driver
+
+Follow [operations](docs/OPERATIONS.md#change-storage-classes) first. Immutable
+changes require new class names. Disabling a backend now removes its owned
+classes and workloads after drain checks. Verify the storage-protection
+finalizer before deleting the CR. Earlier images can immediately lose children.
+Keep the operator running until the CR disappears.
+
 ## Install on OpenShift
 
 For the full platform, use the companion alibaba-openshift Ansible
@@ -187,19 +195,20 @@ independent of the bundled upstream CSI **driver** version (`v1.35.3`, set via
 the CR's `imageTag`). Don't confuse the two:
 
 ```bash
-VER=v0.1.7   # the operator's version (Makefile VERSION), NOT the driver's v1.35.3
+REGISTRY="${REGISTRY:?set REGISTRY to your writable registry/namespace}"
+VER=v0.0.0-dev   # use a unique development tag in your own registry
 
 # 1. Operator image
-make docker-build docker-push IMG=quay.io/samzhu/alibaba-cloud-csi-operator:$VER
+make docker-build docker-push IMG=$REGISTRY/alibaba-cloud-csi-operator:$VER
 
 # 2. Bundle image (OLM metadata + CSV)
 make bundle-build bundle-push \
-  BUNDLE_IMG=quay.io/samzhu/alibaba-cloud-csi-operator-bundle:$VER
+  BUNDLE_IMG=$REGISTRY/alibaba-cloud-csi-operator-bundle:$VER
 
 # 3. Catalog image
 make catalog-build catalog-push \
-  CATALOG_IMG=quay.io/samzhu/alibaba-cloud-csi-operator-catalog:latest \
-  BUNDLE_IMGS=quay.io/samzhu/alibaba-cloud-csi-operator-bundle:$VER
+  CATALOG_IMG=$REGISTRY/alibaba-cloud-csi-operator-catalog:$VER \
+  BUNDLE_IMGS=$REGISTRY/alibaba-cloud-csi-operator-bundle:$VER
 ```
 
 ### Local development
@@ -241,3 +250,5 @@ cluster   true        True        5m
 ## License
 
 Apache License 2.0
+
+See [platform release review](RELEASE.md#platform-release-review) before changing the deployed combination.

@@ -6,10 +6,10 @@ on:
     # Cut a release whenever a v* tag is pushed (e.g. v0.1.0). The tag is the
     # operator release version and must equal v$(Makefile VERSION). On a tag the
     # CI builds + pushes operator, bundle and catalog images at the tag, then
-    # syncs the version into the alibaba-openshift deploy repo (sync-deploy-tag).
+    # proposes the version to the alibaba-openshift deploy repo (sync-deploy-tag).
     tags: ["v*"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "fix/p1-csi-reconciliation-health"]
 
 jobs:
   build-test:
@@ -24,6 +24,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Check platform release proposal
+        run: python3 hack/test-platform-release.py
 
       - name: go fmt
         run: |
@@ -350,16 +353,9 @@ jobs:
           retention-days: 7
 
   sync-deploy-tag:
-    name: Sync CSI operator version to alibaba-openshift
+    name: Propose reviewed platform version
     runs-on: ubuntu-latest
     needs: container-build
-    # Only on a v* release tag (not main SHA builds). After the operator/bundle/
-    # catalog images are pushed, bump csi_operator_image_tag in the deploy repo's
-    # SSOT (ansible/vars/images.yml) and commit it, so a plain `git pull` over
-    # there picks up the new version (used by 04-prepare-mirror's air-gap pre-pull
-    # list and build-mirror-tarball.sh). Mirrors the CAPA provider's sync-deploy-tag.
-    # Requires repo secret ANSIBLE_REPO_TOKEN = a PAT with contents:write on
-    # SammZhu/alibaba-openshift. Without it, this job no-ops.
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
@@ -383,21 +379,30 @@ jobs:
           ref: main
           token: ${{ secrets.ANSIBLE_REPO_TOKEN }}
 
-      - name: Bump csi_operator_image_tag and push
+      - name: Prepare candidate using the deployment repository playbook
         if: steps.guard.outputs.ok == 'true'
         env:
           TAG: ${{ github.ref_name }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          python3 -m pip install ansible-core
+          ansible-playbook -i localhost, ansible/playbooks/propose-component.yml \
+            -e component=csi -e "release_tag=$TAG" -e "release_sha=$RELEASE_SHA"
+
+      - name: Open a draft for combination testing
+        if: steps.guard.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.ANSIBLE_REPO_TOKEN }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          file=ansible/vars/images.yml
-          sed -i -E "s|^csi_operator_image_tag:.*|csi_operator_image_tag: \"${TAG}\"|" "$file"
-          grep -E '^csi_operator_image_tag:' "$file"
-          git config user.name  "github-actions[bot]"
+          git diff --quiet && exit 0
+          branch="candidate/csi-$TAG-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet; then
-            echo "csi_operator_image_tag already ${TAG} — nothing to commit."
-            exit 0
-          fi
-          git add "$file"
-          git commit -m "chore(images): bump csi_operator_image_tag to ${TAG} (auto from csi-operator CI)"
-          git push origin main
+          git add ansible/vars/images.yml scripts/build-mirror-tarball.sh
+          git commit -m "Propose csi $TAG for platform testing"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --repo SammZhu/alibaba-openshift --base main --head "$branch" --draft \
+            --title "Test csi $TAG with the platform" \
+            --body "Source $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA. Verify both pins, update docs/COMPATIBILITY-MATRIX.md and record public and Apsara acceptance before promotion. See docs/PLATFORM-VERSIONS.md."

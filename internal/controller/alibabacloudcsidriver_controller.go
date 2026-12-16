@@ -40,7 +40,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/util/retry"
+
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -155,7 +155,7 @@ func (r *AlibabaCloudCSIDriverReconciler) Reconcile(ctx context.Context, req ctr
 	log := logf.FromContext(ctx)
 
 	var cr csiv1alpha1.AlibabaCloudCSIDriver
-	if err := r.Get(ctx, req.NamespacedName, &cr); err != nil {
+	if err := r.live().Get(ctx, req.NamespacedName, &cr); err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
 		}
@@ -164,11 +164,51 @@ func (r *AlibabaCloudCSIDriverReconciler) Reconcile(ctx context.Context, req ctr
 
 	log.Info("Reconciling AlibabaCloudCSIDriver", "name", cr.Name)
 
+	deleting := !cr.DeletionTimestamp.IsZero()
+	if !deleting && !controllerutil.ContainsFinalizer(&cr, protection) {
+		old := cr.DeepCopy()
+		controllerutil.AddFinalizer(&cr, protection)
+		if err := r.patchChanged(ctx, old, &cr); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	var reconcileErr error
+	if deleting {
+		if !controllerutil.ContainsFinalizer(&cr, protection) {
+			return ctrl.Result{}, nil
+		}
+		reconcileErr = r.lifecycle(ctx, &cr)
+		if reconcileErr == nil {
+			old := cr.DeepCopy()
+			controllerutil.RemoveFinalizer(&cr, protection)
+			return ctrl.Result{}, r.patchChanged(ctx, old, &cr)
+		}
+	}
 
 	// 1. Ensure shared RBAC (ServiceAccount, ClusterRole, ClusterRoleBindings).
-	if err := r.ensureRBAC(ctx, &cr); err != nil {
-		reconcileErr = fmt.Errorf("RBAC: %w", err)
+	if !deleting {
+		seen := map[string]bool{}
+		if cr.Spec.Disk.Enabled {
+			for _, sc := range cr.Spec.Disk.StorageClasses {
+				if seen[sc.Name] {
+					reconcileErr = fmt.Errorf("duplicate StorageClass %s", sc.Name)
+				}
+				seen[sc.Name] = true
+			}
+		}
+		if cr.Spec.NAS.Enabled {
+			for _, sc := range cr.Spec.NAS.StorageClasses {
+				if seen[sc.Name] {
+					reconcileErr = fmt.Errorf("duplicate StorageClass %s", sc.Name)
+				}
+				seen[sc.Name] = true
+			}
+		}
+	}
+	if !deleting && reconcileErr == nil {
+		if err := r.ensureRBAC(ctx, &cr); err != nil {
+			reconcileErr = fmt.Errorf("RBAC: %w", err)
+		}
 	}
 
 	// 2. Disk driver components.
@@ -197,6 +237,9 @@ func (r *AlibabaCloudCSIDriverReconciler) Reconcile(ctx context.Context, req ctr
 		reconcileErr = fmt.Errorf("OSS CSI mounting is unsupported; use OSS through OADP for backup")
 	}
 
+	if reconcileErr == nil {
+		reconcileErr = r.lifecycle(ctx, &cr)
+	}
 	// 5. Update status.
 	allReady := (!cr.Spec.Disk.Enabled || diskReady) && (!cr.Spec.NAS.Enabled || nasReady)
 	patchBase := cr.DeepCopy()
@@ -467,7 +510,10 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureDiskDriver(ctx context.Context, 
 	}
 
 	// Resolve the VolumeSnapshotClass name that StorageProfile should reference.
-	snapClassName := cr.Spec.Disk.Snapshot.ClassName
+	snapClassName := ""
+	if cr.Spec.Disk.Snapshot.Enabled {
+		snapClassName = cr.Spec.Disk.Snapshot.ClassName
+	}
 	if cr.Spec.Disk.Snapshot.Enabled && snapClassName == "" {
 		snapClassName = defaultDiskSnapClassName
 	}
@@ -777,7 +823,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureDiskStorageClass(ctx context.Con
 		Parameters:           params,
 		VolumeBindingMode:    storageClassBindingMode(storagev1.VolumeBindingWaitForFirstConsumer),
 	}
-	return r.createOrAdopt(ctx, cr, obj)
+	return r.ensureClass(ctx, cr, obj)
 }
 
 // ── NAS Driver ───────────────────────────────────────────────────────────────────
@@ -1112,7 +1158,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureNASStorageClass(ctx context.Cont
 		// does not work well with multi-node access patterns.
 		VolumeBindingMode: storageClassBindingMode(storagev1.VolumeBindingImmediate),
 	}
-	return r.createOrAdopt(ctx, cr, obj)
+	return r.ensureClass(ctx, cr, obj)
 }
 
 // ── VolumeSnapshotClass ──────────────────────────────────────────────────────────
@@ -1158,7 +1204,17 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureVolumeSnapshotClass(ctx context.
 			return fmt.Errorf("snapshot support requested but VolumeSnapshotClass API is unavailable: %w", err)
 		}
 		if apierrors.IsAlreadyExists(err) {
-			return nil
+			current := &unstructured.Unstructured{}
+			current.SetGroupVersionKind(u.GroupVersionKind())
+			if err := r.live().Get(ctx, client.ObjectKeyFromObject(u), current); err != nil {
+				return err
+			}
+			if !metav1.IsControlledBy(current, cr) || current.Object["driver"] != driverName || current.Object["deletionPolicy"] != "Delete" {
+				return fmt.Errorf("conflicting snapshot class %s; choose a new name", className)
+			}
+			old := current.DeepCopy()
+			setDefaults(current, u.GetAnnotations(), snapshotDefault)
+			return r.patchChanged(ctx, old, current)
 		}
 		return err
 	}
@@ -1262,11 +1318,18 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureStorageProfile(ctx context.Conte
 	// spec.snapshotClass links the VolumeSnapshotClass for snapshot-based cloning.
 	// CDI doc: "If not set, a VolumeSnapshotClass is chosen according to the provisioner."
 	// Explicitly setting it avoids ambiguity when multiple VolumeSnapshotClasses exist.
+	const marker = "csi.alibabacloud.com/linked-snapshot-class"
+	metadata := map[string]interface{}{"resourceVersion": sp.GetResourceVersion()}
 	if snapClassName != "" {
 		specPatch["snapshotClass"] = snapClassName
+		metadata["annotations"] = map[string]interface{}{marker: snapClassName}
+	} else if previous := sp.GetAnnotations()[marker]; previous != "" {
+		if current, _, _ := unstructured.NestedString(sp.Object, "spec", "snapshotClass"); current == previous {
+			specPatch["snapshotClass"] = nil
+		}
+		metadata["annotations"] = map[string]interface{}{marker: nil}
 	}
-
-	patchData, err := json.Marshal(map[string]interface{}{"spec": specPatch})
+	patchData, err := json.Marshal(map[string]interface{}{"metadata": metadata, "spec": specPatch})
 	if err != nil {
 		return fmt.Errorf("marshal StorageProfile patch: %w", err)
 	}
@@ -1301,42 +1364,6 @@ func buildConditions(allReady bool, err error) []csiv1alpha1.CSIDriverCondition 
 }
 
 // ── Generic helpers ──────────────────────────────────────────────────────────────
-
-// createOrIgnore creates the object if it does not exist; ignores AlreadyExists.
-// createOrAdopt creates obj (owned by cr) if it is absent. If it already exists
-// it adopts it by setting the controller reference — this covers resources left
-// by an operator version that predated owner references, so a later
-// `oc delete alibabacloudcsidriver` garbage-collects them instead of orphaning
-// them. cr is cluster-scoped, so it may own both cluster-scoped children
-// (CSIDriver / StorageClass / ClusterRole[Binding]) and namespaced ones
-// (Deployment / DaemonSet / ServiceAccount in kube-system).
-func (r *AlibabaCloudCSIDriverReconciler) createOrAdopt(ctx context.Context, cr *csiv1alpha1.AlibabaCloudCSIDriver, obj client.Object) error {
-	if err := controllerutil.SetControllerReference(cr, obj, r.Scheme); err != nil {
-		return err
-	}
-	err := r.Create(ctx, obj)
-	if err == nil {
-		return nil
-	}
-	if !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-	// Adopt an object left by a pre-owner-reference version so teardown GCs it.
-	// Re-Get inside the retry so a concurrent modification is handled cleanly.
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing := obj.DeepCopyObject().(client.Object)
-		if err := r.Get(ctx, client.ObjectKeyFromObject(obj), existing); err != nil {
-			return err
-		}
-		if metav1.IsControlledBy(existing, cr) {
-			return nil
-		}
-		if err := controllerutil.SetControllerReference(cr, existing, r.Scheme); err != nil {
-			return err
-		}
-		return r.Update(ctx, existing)
-	})
-}
 
 func toCoreTolerations(in []csiv1alpha1.TolerationSpec) []corev1.Toleration {
 	out := make([]corev1.Toleration, 0, len(in))

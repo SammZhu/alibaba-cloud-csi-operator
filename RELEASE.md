@@ -1,6 +1,6 @@
 # Release process
 
-Cutting a new operator release, e.g. `v0.1.8`. The maintainer only **bumps the
+Cutting a new operator release, e.g. `v0.1.15`. The maintainer only **bumps the
 version and tags** — CI builds the release image and pins the bundle to it. The
 bundle CSV is hand-maintained (it does not round-trip through `make bundle`, which
 reflows the whole file and dupes `relatedImages`), so CI re-pins the operator
@@ -9,78 +9,59 @@ image digest with a surgical helper rather than regenerating.
 Prerequisite for tagging: push access to `main`. CI holds the quay push
 credentials — you do **not** build or push images locally.
 
-## 0. Pre-flight (after code changes)
+## 0. Pre-flight
+
+Run the unit suite from a clean checkout. Use a disposable kind cluster for
+the lifecycle smoke test. If API types change, regenerate and copy the CRD
+into bundle/manifests before reviewing the diff.
 
 ```sh
-make manifests generate   # ONLY if you changed API types (api/*_types.go)
-make fmt vet test         # unit tests (fake client, no cluster needed)
+go vet ./...
+go test ./api/... ./cmd/... ./internal/...
+make test-kind-smoke
 ```
 
-> If you changed **API types**, `make manifests` updates `config/crd/`. Also copy
-> the regenerated CRDs into `bundle/manifests/` and commit both — CI's *Validate
-> generated manifests* job fails on `config/crd` drift. Controller-logic-only
-> changes can skip this.
+## 1. Prepare the release
 
-## 1. Bump the version + roll the changelog
+For v0.1.15 update Makefile VERSION (without v), config/manager/kustomization.yaml
+newTag, Dockerfile version, CSV name and spec.version, README and CHANGELOG.
+Keep the plugin imageTag at v1.35.3. The community catalog already contains
+the metadata-only v0.1.14 with the same OCP range, so v0.1.15 replaces it.
+Check the upgrade graph for every release. Keep the SDK base CSV placeholder.
+The source tag still contains the previous digest until CI pins the published bundle.
 
-Replace the old version with the new one in three spots. The base CSV under
-`config/manifests/bases/` stays at its `0.0.0` placeholder — **don't touch it**
-(operator-sdk injects the version at generation time).
+## 2. Publish from reviewed main
 
-| File | Field |
-|---|---|
-| `Makefile` | `VERSION ?= 0.1.8` |
-| `config/manager/kustomization.yaml` | `newTag: v0.1.8` |
-| `bundle/manifests/…clusterserviceversion.yaml` | `name: …v0.1.8` **and** `version: 0.1.8` |
-
-Roll `CHANGELOG.md`: rename `[Unreleased]` → `[v0.1.8]`, add a fresh empty
-`[Unreleased]`. Optionally refresh the CSV `createdAt`.
-
-> **`replaces`**: add `replaces: alibaba-cloud-csi-operator.v<prev>` to the CSV
-> only when the previous version is already published to the catalog you're
-> updating. The **first** community-operators submission has no predecessor —
-> omit it.
-
-> You do NOT pin the operator image digest by hand — CI does it (§ 2). The
-> committed bundle may still reference the previous release's digest at tag time;
-> CI overwrites it with the new one and commits the result back to `main`.
-
-## 2. Commit, tag, push
+After the release PR and main CI pass, run from a clean main checkout. Use a
+new version only. Never move a published tag.
 
 ```sh
-git add Makefile config/manager/kustomization.yaml bundle/ CHANGELOG.md
-git commit -m "release: v0.1.8"
-git tag v0.1.8
-git push origin main --tags
+git pull --ff-only origin main
+TAG=v$(awk '/^VERSION / {print $3; exit}' Makefile)
+git tag "$TAG" HEAD && git push origin "refs/tags/$TAG"
 ```
 
-On the `v*` tag, CI (the `container-build` job):
-
-- asserts `tag == v$(VERSION)` — fails if the bump wasn't in lockstep;
-- **builds + pushes the operator image** `:v0.1.8` (`linux/amd64`, from the tag
-  source — so it carries the current Go toolchain / CVE fixes) and `:latest`;
-- **pins the committed bundle** to that image's freshly-published digest
-  (`hack/pin-operator-digest.py`), then builds + pushes the `-bundle` and
-  `-catalog` images from the pinned committed dir (no `make bundle` regeneration);
-- **commits the re-pinned bundle back to `main`** (with `[skip ci]`) so the git
-  SSOT matches the published image;
-- `sync-deploy-tag` proposes a draft platform update (see below).
-
-CI is the single image builder, so the bundle always references exactly the image
-this tag published — no local build, no pre-pin, no non-reproducible digest
-mismatch.
+Tag CI builds the operator, checks the container and uses the registry digest
+to pin all three manager references before publishing the bundle and catalog.
+It commits the digest back to main with [skip ci]. The platform proposal
+uses the tagged source commit. Run CI manually on the digest commit to verify
+the published CSV. OperatorHub submission is separate.
 
 ## 3. Verify
 
 ```sh
-git checkout main && git pull            # pick up CI's re-pin commit
-git show HEAD:bundle/manifests/*.clusterserviceversion.yaml | grep containerImage
-#   -> quay.io/samzhu/alibaba-cloud-csi-operator@sha256:<new digest>
+git pull --ff-only origin main
+TAG=v$(awk '/^VERSION / {print $3; exit}' Makefile)
+for suffix in "" -bundle -catalog; do
+  oc image info --filter-by-os=linux/amd64 "quay.io/samzhu/alibaba-cloud-csi-operator${suffix}:$TAG" -o json | jq -er .digest
+done
+grep 'containerImage:' bundle/manifests/*.clusterserviceversion.yaml
+gh workflow run ci.yaml --ref main
 ```
 
-Confirm CI is green and `main` carries the re-pinned bundle. The committed
-`bundle/` is the SSOT for the community-operators submission (§ 4) and for
-`Validate OLM bundle` in CI.
+Compare the first digest with containerImage, the Deployment image and the
+manager relatedImage. Check the Actions run for the pinned commit and the
+candidate PR in alibaba-openshift.
 
 ## 4. Publish to OperatorHub (community-operators-prod)
 
@@ -93,8 +74,8 @@ operator-level `ci.yaml`). Assemble the submission tree from the committed bundl
 ```sh
 hack/build-community-submission.sh                 # VERSION from Makefile
 #   -> dist/community-operators/operators/alibaba-cloud-csi-operator/{ci.yaml,<ver>/}
-# or write straight into your fork's operators/ dir:
-hack/build-community-submission.sh 0.1.8 <fork>/operators
+# or set FORK to your local fork path and write into its operators directory:
+hack/build-community-submission.sh 0.1.15 "$FORK/operators"
 ```
 
 It copies `bundle/{manifests,metadata,tests}`, rewrites `bundle.Dockerfile` to
@@ -106,7 +87,7 @@ Then, in a fork of `community-operators-prod`, DCO-sign and PR:
 
 ```sh
 git add operators/alibaba-cloud-csi-operator
-git commit -s -m "operator alibaba-cloud-csi-operator (0.1.8)"
+git commit -s -m "operator alibaba-cloud-csi-operator (0.1.15)"
 git push && gh pr create --repo redhat-openshift-ecosystem/community-operators-prod
 ```
 

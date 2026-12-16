@@ -64,7 +64,7 @@ It deploys this operator with the rest of the worker plane.
 For lower-level maintenance of an existing cluster, from THIS repository's root:
 
 ```sh
-# Uses the image tag in config/manager, not an automatic build of this checkout.
+# From the v0.1.15 checkout. The upstream driver retains imageTag v1.35.3.
 kubectl apply -k config/default
 kubectl -n alibaba-cloud-csi-operator-system rollout status \
   deployment/alibaba-cloud-csi-operator-controller-manager --timeout=180s

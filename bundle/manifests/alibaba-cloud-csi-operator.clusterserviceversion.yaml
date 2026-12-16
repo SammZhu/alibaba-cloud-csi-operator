@@ -12,8 +12,7 @@ metadata:
               "app.kubernetes.io/managed-by": "kustomize",
               "app.kubernetes.io/name": "alibaba-cloud-csi-operator"
             },
-            "name": "cluster",
-            "namespace": "kube-system"
+            "name": "cluster"
           },
           "spec": {
             "auth": {
@@ -64,9 +63,9 @@ metadata:
     certified: "false"
     com.redhat.openshift.versions: v4.15-v4.22
     containerImage: quay.io/samzhu/alibaba-cloud-csi-operator@sha256:64cfe326c1d15754963e5c927aa5ccbc2f54078589aa3579856f57de73a3e1dd
-    createdAt: "2026-07-15T00:00:00Z"
+    createdAt: "2026-12-16T00:00:00Z"
     repository: https://github.com/SammZhu/alibaba-cloud-csi-operator
-    description: Installs and manages Alibaba Cloud CSI drivers (Disk/NAS/OSS) on
+    description: Installs and manages Alibaba Cloud CSI drivers (Disk/NAS) on
       OpenShift External Platform clusters using RAM Role instance principal authentication.
     features.operators.openshift.io/disconnected: "true"
     features.operators.openshift.io/fips-compliant: "false"
@@ -79,14 +78,14 @@ metadata:
     operators.operatorframework.io/builder: operator-sdk-v1.42.2
     operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
     support: Sam Choo
-  name: alibaba-cloud-csi-operator.v0.1.14
+  name: alibaba-cloud-csi-operator.v0.1.15
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
   customresourcedefinitions:
     owned:
     - description: AlibabaCloudCSIDriver manages the lifecycle of Alibaba Cloud CSI
-        driver components (Disk, NAS, OSS) on an OpenShift cluster.
+        driver components (Disk and NAS) on an OpenShift cluster.
       displayName: Alibaba Cloud CSI Driver
       kind: AlibabaCloudCSIDriver
       name: alibabacloudcsidrivers.csi.alibabacloud.com
@@ -106,7 +105,7 @@ spec:
 
     - **Disk (EBS / cloud disk)** — block storage, ReadWriteOnce (Phase 1)
     - **NAS file storage** — shared file storage, ReadWriteMany (Phase 2)
-    - **OSS object storage** — object-mount storage (Phase 3)
+    - **Protected retirement** — checks storage consumers before removing a backend. Drain volumes and snapshots before disabling a driver. Keep the manager installed until the CR is gone.
     - **RAM Role authentication** — uses ECS instance metadata (IMDSv2), no AK/SK required
     - **Privileged admission (platform-adaptive)** — on OpenShift, binds the privileged SCC to the CSI node DaemonSet's ServiceAccount; on vanilla Kubernetes (no SCC API), labels the operator namespace for privileged Pod Security Admission instead
     - **StorageClass management** — creates and annotates default StorageClasses
@@ -117,6 +116,8 @@ spec:
     - ECS nodes with RAM Role bound (disk-related IAM policies attached)
     - OLM installed (included in all OpenShift clusters)
 
+    Read the [upgrade and uninstall guide](https://github.com/SammZhu/alibaba-cloud-csi-operator/blob/v0.1.15/docs/OPERATIONS.md) before changing storage. OSS mounts are unsupported.
+
     ## Usage
 
     After installing the operator, create the singleton `AlibabaCloudCSIDriver` CR:
@@ -126,7 +127,6 @@ spec:
     kind: AlibabaCloudCSIDriver
     metadata:
       name: cluster
-      namespace: kube-system
     spec:
       disk:
         enabled: true
@@ -143,15 +143,7 @@ spec:
           patch: true           # patch CDI StorageProfile for OKV DataVolume support
           cloneStrategy: csi-clone
       nas:
-        enabled: true           # required for VM live migration (ReadWriteMany)
-        storageClasses:
-          - name: alicloud-nas-standard
-            storageType: standard
-            mountProtocol: nfs
-            virtDefault: true
-        storageProfile:
-          patch: true
-          cloneStrategy: csi-clone
+        enabled: false          # configure the network or NAS server first
       imageTag: v1.35.3
       auth:
         ramToken: v2
@@ -488,7 +480,6 @@ spec:
   - openshift
   - disk
   - nas
-  - oss
   links:
   - name: Documentation
     url: https://github.com/SammZhu/alibaba-cloud-csi-operator/blob/main/docs/QUICKSTART.md
@@ -521,7 +512,5 @@ spec:
     name: csi-node-driver-registrar
   - image: registry.k8s.io/sig-storage/livenessprobe@sha256:4dc0b87ccd69f9865b89234d8555d3a614ab0a16ed94a3016ffd27f8106132ce
     name: livenessprobe
-  skips:
-  - alibaba-cloud-csi-operator.v0.1.8
-  - alibaba-cloud-csi-operator.v0.1.13
-  version: 0.1.14
+  replaces: alibaba-cloud-csi-operator.v0.1.14
+  version: 0.1.15

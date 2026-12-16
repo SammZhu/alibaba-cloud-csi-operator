@@ -574,8 +574,7 @@ func TestVolumeSnapshotClass_EnabledCreatesClass(t *testing.T) {
 	_, err := r.Reconcile(context.Background(), ctrl.Request{
 		NamespacedName: types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace},
 	})
-	// With the fake client the unstructured Create either succeeds or returns
-	// NoMatchError (handled gracefully). Either way reconcile must not return an error.
+	// The fake API accepts the unstructured snapshot class.
 	if err != nil {
 		t.Fatalf("reconcile failed: %v", err)
 	}

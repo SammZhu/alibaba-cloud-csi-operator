@@ -2,7 +2,6 @@ apiVersion: csi.alibabacloud.com/v1alpha1
 kind: AlibabaCloudCSIDriver
 metadata:
   name: cluster          # singleton — always use this name
-  namespace: kube-system
   labels:
     app.kubernetes.io/name: alibaba-cloud-csi-operator
     app.kubernetes.io/managed-by: kustomize

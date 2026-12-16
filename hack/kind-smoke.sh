@@ -22,7 +22,7 @@
 # (KIND_EXPERIMENTAL_PROVIDER=podman; bump the podman machine to >=4GiB).
 #
 # Usage:  hack/kind-smoke.sh            # or: make test-kind-smoke
-#   KEEP_CLUSTER=1 hack/kind-smoke.sh   # leave the cluster + operator up to debug
+#   KEEP_CLUSTER=1 hack/kind-smoke.sh   # leave the cluster up to debug
 set -euo pipefail
 
 CLUSTER="${KIND_CLUSTER_NAME:-csi-op-smoke}"
@@ -40,7 +40,7 @@ cleanup() {
   [[ -n "$OPERATOR_PID" ]] && kill "$OPERATOR_PID" >/dev/null 2>&1 || true
   if [[ "${KEEP_CLUSTER:-}" == "1" ]]; then
     echo
-    echo "KEEP_CLUSTER=1 — leaving kind cluster '$CLUSTER' + operator (pid $OPERATOR_PID) up."
+    echo "KEEP_CLUSTER=1 — leaving kind cluster '$CLUSTER' up with the operator stopped."
     echo "  export KUBECONFIG=$KUBECONFIG_FILE"
     echo "  operator log: $OPERATOR_LOG"
     echo "  delete with: kind delete cluster --name $CLUSTER"
@@ -211,7 +211,8 @@ if [[ "${KEEP_CLUSTER:-}" != "1" ]]; then
   echo "[assert] class updates and guarded removal"
   kubectl patch alicsid cluster --type=json -p='[{"op":"add","path":"/spec/disk/storageClasses/0/allowVolumeExpansion","value":false}]'
   kubectl wait sc/alicloud-disk-essd --for=jsonpath='{.allowVolumeExpansion}'=false --timeout=60s
-  kubectl apply -f - <<'CLAIM'
+  create_claim() {
+    kubectl create -f - <<'CLAIM'
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -221,9 +222,33 @@ spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: 1Gi}}
 CLAIM
+  }
+  wait_phase() {
+    kubectl wait alicsid/cluster --for="jsonpath={.status.conditions[?(@.type=='Available')].reason}=$1" --timeout=90s
+  }
+  create_claim
   kubectl patch alicsid cluster --type=merge -p='{"spec":{"disk":{"enabled":false}}}'
-  kubectl wait alicsid/cluster --for=condition=Degraded --timeout=60s
+  wait_phase Blocked
   have csidriver diskplugin.csi.alibabacloud.com || bad "pending PVC lost driver"
+  echo "[assert] deferred deletion and late PVC"
+  # Start from an empty finalizer list. Never overwrite another controller's hold.
+  deploy=deployment/csi-disk-controller
+  rv="$(kubectl -n kube-system get "$deploy" -o jsonpath='{.metadata.resourceVersion}')"
+  [[ -z "$(kubectl -n kube-system get "$deploy" -o jsonpath='{.metadata.finalizers[*]}')" ]]
+  kubectl -n kube-system patch "$deploy" --type=merge -p "{\"metadata\":{\"resourceVersion\":\"$rv\",\"finalizers\":[\"smoke.example.org/hold\"]}}"
+  kubectl delete pvc drain-check --timeout=60s
+  wait_phase Draining
+  kubectl -n kube-system wait "$deploy" --for=jsonpath='{.metadata.deletionTimestamp}' --timeout=60s
+  create_claim
+  wait_phase Blocked
+  kubectl -n kube-system patch "$deploy" --type=json -p='[
+    {"op":"test","path":"/metadata/finalizers/0","value":"smoke.example.org/hold"},
+    {"op":"remove","path":"/metadata/finalizers/0"}]'
+  kubectl -n kube-system wait "$deploy" --for=delete --timeout=60s
+  wait_phase Blocked
+  have sc alicloud-disk-essd || bad "late PVC lost class"
+  have csidriver diskplugin.csi.alibabacloud.com || bad "late PVC lost registration"
+  have deployment csi-nas-controller -n kube-system || bad "NAS controller lost"
   kubectl delete pvc drain-check --timeout=60s
   kubectl wait --for=delete csidriver/diskplugin.csi.alibabacloud.com --timeout=90s
   have csidriver nasplugin.csi.alibabacloud.com || bad "NAS removed with disk"

@@ -46,7 +46,19 @@ before running the live storage checks.
 Run `go test ./internal/...` for health transitions, drift repair, stable no-op
 reconciles, default/annotation preservation and status-write failures.
 `make test-kind-smoke` creates the managed resources and expects pending health
-without Alibaba Cloud. It is not a storage provisioning test.
+without Alibaba Cloud. Run from the repository root with Go, kind, kubectl,
+Docker or Podman and network access for dependencies and snapshot CRDs.
+The teardown phase injects a temporary finalizer in the disposable cluster.
+With disk disabled, expect `Available.reason` to move from `Blocked` to
+`Draining` and back to `Blocked` for a late PVC. Only deleting the test claim
+allows the disk registration to disappear. NAS remains until CR deletion.
+Use `go test ./internal/controller -run TestDelayedRetirement -count=1` for
+a local simulation with cached Go dependencies. Neither test provisions storage.
+
+For a tagged release, compare the Operator, Bundle and Catalog push receipts
+with `release_digest`, `bundle_digest` and `catalog_digest` in the installer
+proposal. Verify the Bundle CSV pins the same Operator before promotion.
+Keep private rebuild digests separate from these three public digests.
 On a dedicated test cluster, delete a driver Deployment and verify automatic
 recreation, change a managed image and verify restoration, then repeat a
 reconcile with no changes and confirm no extra rollout. Run the existing

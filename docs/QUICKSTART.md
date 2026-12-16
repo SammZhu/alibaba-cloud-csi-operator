@@ -45,11 +45,13 @@ Want to poke at the cluster afterwards instead of tearing it down:
 
 ```sh
 KEEP_CLUSTER=1 ./hack/kind-smoke.sh   # prints the KUBECONFIG + operator log path
-# ... explore ...
+# Inspect the retained objects using the printed KUBECONFIG. The manager has stopped.
 kind delete cluster --name csi-op-smoke
 ```
 
-This is the same run as `make test-kind-smoke` in CI — so a green `make demo` is
+The retained mode skips teardown. Without KEEP_CLUSTER the demo checks a held
+Deployment, a late PVC and independent NAS retention before uninstalling.
+The default demo is the same run as `make test-kind-smoke` in CI — so a green `make demo` is
 also your local signal that a build is healthy.
 
 ---

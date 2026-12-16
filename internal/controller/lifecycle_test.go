@@ -1,0 +1,137 @@
+package controller
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	api "github.com/SammZhu/alibaba-cloud-csi-operator/api/v1alpha1"
+	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
+	storage "k8s.io/api/storage/v1"
+	errors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+)
+
+func checkLifecycle(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClassChanges(t *testing.T) {
+	ctx := context.Background()
+	s := newScheme(t)
+	cr := defaultCR()
+	cr.UID = "one"
+	c := fake.NewClientBuilder().WithScheme(s).Build()
+	r := &AlibabaCloudCSIDriverReconciler{Client: c, Scheme: s}
+	spec := cr.Spec.Disk.StorageClasses[0]
+	spec.VirtDefault = true
+	checkLifecycle(t, r.ensureDiskStorageClass(ctx, cr, spec, true))
+	read := func() *storage.StorageClass {
+		sc := &storage.StorageClass{}
+		checkLifecycle(t, c.Get(ctx, client.ObjectKey{Name: spec.Name}, sc))
+		return sc
+	}
+	sc := read()
+	sc.Annotations["keep"] = "yes"
+	checkLifecycle(t, c.Update(ctx, sc))
+	spec.AllowVolumeExpansion = false
+	spec.VirtDefault = false
+	checkLifecycle(t, r.ensureDiskStorageClass(ctx, cr, spec, false))
+	sc = read()
+	if *sc.AllowVolumeExpansion || len(sc.Annotations) != 1 || sc.Annotations["keep"] != "yes" {
+		t.Fatal(sc)
+	}
+	checkLifecycle(t, r.ensureDiskStorageClass(ctx, cr, spec, false))
+	if read().ResourceVersion != sc.ResourceVersion {
+		t.Fatal("no-op write")
+	}
+	spec.Encrypted = true
+	if err := r.ensureDiskStorageClass(ctx, cr, spec, false); err == nil || !strings.Contains(err.Error(), "immutable") {
+		t.Fatal(err)
+	}
+	if read().ResourceVersion != sc.ResourceVersion {
+		t.Fatal("mutated immutable class")
+	}
+	spec.Encrypted = false
+	cr.UID = "two"
+	if err := r.ensureDiskStorageClass(ctx, cr, spec, true); err == nil {
+		t.Fatal("adopted foreign class")
+	}
+	cr.UID = "one"
+	checkLifecycle(t, r.ensureDiskStorageClass(ctx, cr, spec, true))
+	cr.Spec.Disk.StorageClasses = cr.Spec.Disk.StorageClasses[1:]
+	checkLifecycle(t, r.lifecycle(ctx, cr))
+	if read().Annotations[defaultClass] != "" {
+		t.Fatal("retired default")
+	}
+	nas := api.NASStorageClassSpec{Name: "nas", VolumeAs: "subpath", Server: "old"}
+	checkLifecycle(t, r.ensureNASStorageClass(ctx, cr, nas, false))
+	nas.Server = "new"
+	if err := r.ensureNASStorageClass(ctx, cr, nas, false); err == nil {
+		t.Fatal("ignored NAS server drift")
+	}
+}
+
+func TestProtection(t *testing.T) {
+	ctx := context.Background()
+	name := "alicloud-disk-efficiency"
+	for _, blocker := range []client.Object{
+		&core.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "pv"}, Spec: core.PersistentVolumeSpec{PersistentVolumeSource: core.PersistentVolumeSource{CSI: &core.CSIPersistentVolumeSource{Driver: diskDriverName}}}},
+		&core.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "pending", Namespace: "other"}, Spec: core.PersistentVolumeClaimSpec{StorageClassName: &name}},
+		&core.Pod{ObjectMeta: metav1.ObjectMeta{Name: "inline", Namespace: "other"}, Spec: core.PodSpec{Volumes: []core.Volume{{Name: "inline", VolumeSource: core.VolumeSource{CSI: &core.CSIVolumeSource{Driver: diskDriverName}}}}}},
+		&storage.VolumeAttachment{ObjectMeta: metav1.ObjectMeta{Name: "va"}, Spec: storage.VolumeAttachmentSpec{Attacher: diskDriverName}},
+		&unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshotContent", "metadata": map[string]interface{}{"name": "snap"}, "spec": map[string]interface{}{"driver": diskDriverName}}},
+		&unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "snapshot.storage.k8s.io/v1", "kind": "VolumeSnapshot", "metadata": map[string]interface{}{"name": "pending-snap", "namespace": "other"}, "spec": map[string]interface{}{"volumeSnapshotClassName": defaultDiskSnapClassName}}},
+	} {
+		t.Run(blocker.GetName(), func(t *testing.T) {
+			s := newScheme(t)
+			cr := defaultCR()
+			cr.UID = "one"
+			cr.Spec.Disk.Snapshot.Enabled = true
+			cr.Spec.NAS.Enabled = true
+			c := fake.NewClientBuilder().WithScheme(s).WithObjects(cr, blocker).WithStatusSubresource(cr).Build()
+			r := &AlibabaCloudCSIDriverReconciler{Client: c, Scheme: s}
+			key := client.ObjectKeyFromObject(cr)
+			run := func() error { _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); return err }
+			checkLifecycle(t, run())
+			checkLifecycle(t, c.Get(ctx, key, cr))
+			if !controllerutil.ContainsFinalizer(cr, protection) {
+				t.Fatal("unprotected")
+			}
+			cr.Spec.Disk.Enabled = false
+			checkLifecycle(t, c.Update(ctx, cr))
+			if run() == nil {
+				t.Fatal("unsafe disable")
+			}
+			checkLifecycle(t, c.Get(ctx, key, cr))
+			if cr.Status.Conditions[1].Status != "True" {
+				t.Fatal("no degraded status")
+			}
+			checkLifecycle(t, c.Delete(ctx, cr))
+			if run() == nil {
+				t.Fatal("unsafe uninstall")
+			}
+			checkLifecycle(t, c.Get(ctx, key, cr))
+			for _, b := range []string{"disk", "nas"} {
+				checkLifecycle(t, c.Get(ctx, client.ObjectKey{Name: "csi-" + b + "-controller", Namespace: operatorNamespace}, &apps.Deployment{}))
+			}
+			checkLifecycle(t, c.Delete(ctx, blocker))
+			checkLifecycle(t, run())
+			if err := c.Get(ctx, key, cr); !errors.IsNotFound(err) {
+				t.Fatalf("finalizer stuck %v", err)
+			}
+			if err := c.Get(ctx, client.ObjectKey{Name: name}, &storage.StorageClass{}); !errors.IsNotFound(err) {
+				t.Fatalf("class retained %v", err)
+			}
+		})
+	}
+}

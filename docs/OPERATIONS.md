@@ -49,10 +49,78 @@ recreation, change a managed image and verify restoration, then repeat a
 reconcile with no changes and confirm no extra rollout. Run the existing
 Ansible `13-csi-smoke.yml` for real storage acceptance.
 
-## Scope of this maintenance release
+## Change storage classes
 
-StorageClass immutable-field migration and safe backend disable/uninstall are
-separate lifecycle work. Changing enabled=false currently stops ensuring that
-backend; it does not safely drain or uninstall existing storage workloads.
-Do not delete the CR as a repair action: its owner references garbage-collect
-managed resources and can interrupt existing storage operations.
+Deploy a build containing this change first. Inspect the running image and CR.
+For a platform install, persist changes in the installation inventory/template
+before running Phase 08 again. The lower-level kubectl examples below assume
+a standalone installation. Pause other writers and provisioning throughout.
+
+Expansion and Kubernetes/virtualization default annotations reconcile in place.
+For provisioner, parameters (including encryption or NAS server), binding mode
+or reclaim policy changes, a same-name request reports Degraded. Restore the old
+spec or add a uniquely named class, retaining the old entry until tested.
+Provision a new PVC, verify I/O, copy or restore data and switch consumers.
+Move the default by reordering the list if needed. Removing a class from the list
+retires its defaults and retains the object until backend removal. Existing
+PVCs never migrate automatically. Roll back by restoring the old list and
+consumer references before deleting any data. Foreign classes are rejected.
+
+Switching off snapshots or renaming the snapshot class retires the previous
+owned default. With profile patching enabled, only a recorded link still equal
+to the operator's previous value is cleared. Inspect legacy CDI profiles and
+external classes separately. Turning off profile patching leaves CDI objects alone.
+
+## Disable and uninstall
+
+Back up the CR and data. Verify the protection finalizer in the output before
+proceeding. If absent, stop and upgrade the operator. List consumers across all
+namespaces, including inline Pod CSI volumes, retained PVs, pending claims,
+attachments, snapshot contents and unbound snapshots. Skip snapshot queries
+only on clusters without the snapshot APIs.
+
+```sh
+kubectl get alicsid cluster -o yaml
+kubectl get sc,pv,volumeattachment
+kubectl get pvc,pods -A
+kubectl get volumesnapshotclass,volumesnapshotcontent
+kubectl get volumesnapshot -A
+```
+
+Stop new provisioning first. The checks are point-in-time reads, not admission
+control. Migrate workloads, check each reclaim/deletion policy and independently
+verify backups. The operator never deletes user claims, volumes or snapshots.
+An unresolved pending snapshot can conservatively block removal. To retire NAS
+only after draining it, run the following and inspect Degraded, observedGeneration
+and the remaining workloads. Use disk instead of nas for disk retirement.
+
+```sh
+kubectl patch alicsid cluster --type=merge -p '{"spec":{"nas":{"enabled":false}}}'
+kubectl get alicsid cluster -o yaml
+kubectl -n kube-system get deploy,ds
+```
+
+A blocked change preserves the backend. Resolve the reported reference and wait
+for retry, or re-enable it. Successful disable removes owned backend classes,
+CSIDriver, controller and node workloads. Shared RBAC stays until CR deletion.
+Externally managed classes (including the platform NAS class) require separate
+retirement. Restore enabled=true and the class list to reinstall.
+
+For full removal disable both backends, verify drain and confirm the CR carries
+`csi.alibabacloud.com/storage-protection`. Keep the manager and CRD installed.
+Use background deletion. Foreground cascading deletion can bypass protection
+by removing children early. A deletion request cannot be cancelled.
+
+```sh
+kubectl delete alicsid cluster --cascade=background --timeout=120s
+kubectl get csidriver,sc
+```
+
+On timeout, inspect CR conditions, restore the manager if absent, fix API/RBAC
+errors and finish migration. Never strip finalizers. After confirming CR and
+owned children are gone, remove the operator through its original installation
+method. Only for a dedicated direct installation with no other CRs, run
+`kubectl delete -k config/default` from the matching checkout. This removes
+the CRD and operator namespace. OLM users remove their Subscription and CSV
+instead. Keep shared credentials, namespace policies and external resources
+until separately audited. A later platform Phase 08 will reinstall the operator.

@@ -86,7 +86,7 @@ for c in volumesnapshotclasses volumesnapshotcontents volumesnapshots; do
 done
 [[ "$SNAP_OK" == "1" ]] && kubectl wait --for=condition=Established \
   crd/volumesnapshotclasses.snapshot.storage.k8s.io --timeout=60s || \
-  echo "WARN: snapshot CRDs unavailable — operator will skip VolumeSnapshotClass (assertion relaxed)"
+  { echo "ERROR: required snapshot CRDs unavailable"; exit 1; }
 
 # ---- build + run the operator out-of-cluster -------------------------------
 echo "==> building operator binary"
@@ -206,6 +206,31 @@ rv1="$(kubectl get alicsid cluster -o jsonpath='{.metadata.resourceVersion}')"
 sleep 2
 rv2="$(kubectl get alicsid cluster -o jsonpath='{.metadata.resourceVersion}')"
 [[ "$rv1" == "$rv2" ]] && ok "pending status writes settle" || bad "pending status keeps changing without a CR change"
+
+if [[ "${KEEP_CLUSTER:-}" != "1" ]]; then
+  echo "[assert] class updates and guarded removal"
+  kubectl patch alicsid cluster --type=json -p='[{"op":"add","path":"/spec/disk/storageClasses/0/allowVolumeExpansion","value":false}]'
+  kubectl wait sc/alicloud-disk-essd --for=jsonpath='{.allowVolumeExpansion}'=false --timeout=60s
+  kubectl apply -f - <<'CLAIM'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: drain-check
+spec:
+  storageClassName: alicloud-disk-essd
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+CLAIM
+  kubectl patch alicsid cluster --type=merge -p='{"spec":{"disk":{"enabled":false}}}'
+  kubectl wait alicsid/cluster --for=condition=Degraded --timeout=60s
+  have csidriver diskplugin.csi.alibabacloud.com || bad "pending PVC lost driver"
+  kubectl delete pvc drain-check --timeout=60s
+  kubectl wait --for=delete csidriver/diskplugin.csi.alibabacloud.com --timeout=90s
+  have csidriver nasplugin.csi.alibabacloud.com || bad "NAS removed with disk"
+  kubectl delete alicsid cluster --cascade=background --timeout=90s
+  kubectl wait --for=delete csidriver/nasplugin.csi.alibabacloud.com --timeout=60s
+  kubectl wait --for=delete clusterrole/alibaba-cloud-csi-role --timeout=60s
+fi
 
 echo
 if [[ "$fail" == "0" ]]; then

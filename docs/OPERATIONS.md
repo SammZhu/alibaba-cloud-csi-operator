@@ -1,6 +1,6 @@
 # CSI reconciliation and recovery
 
-Before deploying v0.1.15, compare existing disk and NAS workloads to the CR.
+Before upgrading from v0.1.15, compare existing disk and NAS workloads to the CR.
 Resolve unintended enabled=false settings first. After rollout, verify the
 protection finalizer and current observedGeneration before any retirement.
 
@@ -77,6 +77,29 @@ external classes separately. Turning off profile patching leaves CDI objects alo
 
 ## Disable and uninstall
 
+The following condition reasons require an operator built from this branch.
+The v0.1.15 image predates the additional waits. Check observedGeneration
+against metadata.generation. Read the reason of Available and Progressing.
+
+| Reason | Meaning and action |
+|---|---|
+| Enabled | At least one backend is enabled and the desired rollouts have finished. |
+| Reconciling | An enabled workload is still rolling out. |
+| Blocked | A consumer or unresolved snapshot prevents retirement. Inspect the Degraded message. |
+| Draining | Owned workloads or driver resources remain. Wait for another live inventory. |
+| Disabled | Both backends are off and the managed backend resources have disappeared. Shared RBAC remains. |
+| Uninstalling | Deletion is pending, including any remaining owned RBAC. Wait for CR disappearance. |
+| Degraded | Inspect the API or reconciliation error before retrying. |
+
+While removal is pending, Available is False and Progressing is True.
+Available means that the requested state was reached, including when both
+backends are off. For partial retirement also verify the disabled backend’s
+resources are gone. The operator requests foreground deletion of its own
+children in stages, rechecking consumers on later passes. The CR itself
+must use background deletion. A new consumer can block further work but
+cannot cancel a deletion already accepted by Kubernetes.
+
+
 Back up the CR and data. Verify the protection finalizer in the output before
 proceeding. If absent, stop and upgrade the operator. List consumers across all
 namespaces, including inline Pod CSI volumes, retained PVs, pending claims,
@@ -116,7 +139,7 @@ Use background deletion. Foreground cascading deletion can bypass protection
 by removing children early. A deletion request cannot be cancelled.
 
 ```sh
-kubectl delete alicsid cluster --cascade=background --timeout=120s
+kubectl delete alicsid cluster --cascade=background --wait=true --timeout=300s
 kubectl get csidriver,sc
 ```
 
@@ -128,3 +151,10 @@ method. Only for a dedicated direct installation with no other CRs, run
 the CRD and operator namespace. OLM users remove their Subscription and CSV
 instead. Keep shared credentials, namespace policies and external resources
 until separately audited. A later platform Phase 08 will reinstall the operator.
+
+
+### Offline regression
+
+Run `go test -count=1 ./internal/controller -run 'TestDelayedRetirement|TestProtection'`
+from the repository root. Fake clients hold workload, driver and service
+account finalizers, simulate a late PVC and resume across reconciler restarts.

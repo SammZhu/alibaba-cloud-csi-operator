@@ -4,7 +4,10 @@
 `quay.io/samzhu/alibaba-cloud-csi-operator` with the same tag for the
 `-bundle` and `-catalog` repositories. The upstream plugin stays at v1.35.3.
 Review [backend retirement](docs/OPERATIONS.md#disable-and-uninstall) before
-upgrading. Disabled backends can now lose their owned classes and workloads.
+upgrading. The source on this branch adds asynchronous retirement beyond
+v0.1.15. Check the current generation and condition reasons. During
+`Draining` or `Uninstalling`, keep the operator running and leave finalizers intact.
+A successful delete request alone does not confirm removal.
 
 OLM Operator that installs and manages [Alibaba Cloud CSI Driver](https://github.com/kubernetes-sigs/alibaba-cloud-csi-driver)
 on OpenShift clusters running in **External Platform** mode.

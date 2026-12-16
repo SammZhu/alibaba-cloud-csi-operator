@@ -125,12 +125,120 @@ func TestProtection(t *testing.T) {
 				checkLifecycle(t, c.Get(ctx, client.ObjectKey{Name: "csi-" + b + "-controller", Namespace: operatorNamespace}, &apps.Deployment{}))
 			}
 			checkLifecycle(t, c.Delete(ctx, blocker))
-			checkLifecycle(t, run())
+			for range 4 {
+				checkLifecycle(t, run())
+			}
 			if err := c.Get(ctx, key, cr); !errors.IsNotFound(err) {
 				t.Fatalf("finalizer stuck %v", err)
 			}
 			if err := c.Get(ctx, client.ObjectKey{Name: name}, &storage.StorageClass{}); !errors.IsNotFound(err) {
 				t.Fatalf("class retained %v", err)
+			}
+		})
+	}
+}
+
+// A held child must never be mistaken for a completed DELETE. Reconstruct
+// the reconciler on each pass to exercise recovery across manager restarts.
+func TestDelayedRetirement(t *testing.T) {
+	for _, uninstall := range []bool{false, true} {
+		phase := "Draining"
+		if uninstall {
+			phase = "Uninstalling"
+		}
+		t.Run(phase, func(t *testing.T) {
+			ctx := context.Background()
+			s := newScheme(t)
+			cr := defaultCR()
+			cr.UID = "original"
+			c := fake.NewClientBuilder().WithScheme(s).WithObjects(cr).WithStatusSubresource(cr).Build()
+			key := client.ObjectKeyFromObject(cr)
+			run := func() (ctrl.Result, error) {
+				r := &AlibabaCloudCSIDriverReconciler{Client: c, APIReader: c, Scheme: s}
+				return r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			}
+			mustRun := func() ctrl.Result { t.Helper(); res, err := run(); checkLifecycle(t, err); return res }
+			read := func() { t.Helper(); checkLifecycle(t, c.Get(ctx, key, cr)) }
+			mustRun()
+			hold := func(obj client.Object) {
+				checkLifecycle(t, c.Get(ctx, client.ObjectKeyFromObject(obj), obj))
+				obj.SetFinalizers([]string{"example.org/hold"})
+				checkLifecycle(t, c.Update(ctx, obj))
+			}
+			release := func(obj client.Object) {
+				checkLifecycle(t, c.Get(ctx, client.ObjectKeyFromObject(obj), obj))
+				if obj.GetDeletionTimestamp().IsZero() {
+					t.Fatal("delete never requested")
+				}
+				obj.SetFinalizers(nil)
+				checkLifecycle(t, c.Update(ctx, obj))
+			}
+			deploy := &apps.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: "csi-disk-controller"}}
+			driver := &storage.CSIDriver{ObjectMeta: metav1.ObjectMeta{Name: diskDriverName}}
+			sa := &core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: serviceAccountName}}
+			hold(deploy)
+			hold(driver)
+			if uninstall {
+				hold(sa)
+			}
+			read()
+			if uninstall {
+				checkLifecycle(t, c.Delete(ctx, cr))
+			} else {
+				cr.Spec.Disk.Enabled = false
+				cr.Generation++
+				checkLifecycle(t, c.Update(ctx, cr))
+			}
+			pending := func() {
+				t.Helper()
+				if mustRun().RequeueAfter <= 0 {
+					t.Fatal("missing retry")
+				}
+				read()
+				cond := cr.Status.Conditions
+				if !controllerutil.ContainsFinalizer(cr, protection) || cr.Status.ObservedGeneration != cr.Generation ||
+					cond[0].Status != "False" || cond[1].Status != "False" || cond[2].Status != "True" || cond[2].Reason != phase {
+					t.Fatalf("premature success: %+v", cr.Status)
+				}
+			}
+			pending()
+			pending()
+			// A PVC may arrive while the Deployment is stuck. The class must
+			// still be resolvable and the next stage must not start.
+			name := cr.Spec.Disk.StorageClasses[0].Name
+			late := &core.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "late", Namespace: "default"}, Spec: core.PersistentVolumeClaimSpec{StorageClassName: &name}}
+			checkLifecycle(t, c.Create(ctx, late))
+			release(deploy)
+			if _, err := run(); err == nil {
+				t.Fatal("missed late claim")
+			}
+			read()
+			if cr.Status.Conditions[0].Reason != "Blocked" || cr.Status.Conditions[1].Status != "True" {
+				t.Fatal(cr.Status)
+			}
+			checkLifecycle(t, c.Get(ctx, client.ObjectKeyFromObject(driver), driver))
+			if !driver.DeletionTimestamp.IsZero() {
+				t.Fatal("driver removed despite late claim")
+			}
+			checkLifecycle(t, c.Delete(ctx, late))
+			pending()
+			pending()
+			release(driver)
+			if uninstall {
+				pending()
+				pending()
+				release(sa)
+				mustRun()
+				if err := c.Get(ctx, key, cr); !errors.IsNotFound(err) {
+					t.Fatalf("protected CR remains: %v", err)
+				}
+			} else {
+				mustRun()
+				read()
+				if cr.Status.Conditions[0].Reason != "Disabled" || cr.Status.Conditions[2].Status != "False" {
+					t.Fatal(cr.Status)
+				}
+				checkLifecycle(t, c.Get(ctx, client.ObjectKeyFromObject(sa), sa))
 			}
 		})
 	}

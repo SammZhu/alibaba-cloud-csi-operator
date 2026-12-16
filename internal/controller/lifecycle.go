@@ -2,12 +2,14 @@ package controller
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"reflect"
 
 	api "github.com/SammZhu/alibaba-cloud-csi-operator/api/v1alpha1"
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
 	storage "k8s.io/api/storage/v1"
 	errors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -99,7 +101,7 @@ func (r *AlibabaCloudCSIDriverReconciler) drained(ctx context.Context, driver st
 	}
 	for _, v := range pv.Items {
 		if v.Spec.CSI != nil && v.Spec.CSI.Driver == driver {
-			return fmt.Errorf("%s in use by PV %s", driver, v.Name)
+			return blocked("%s in use by PV %s", driver, v.Name)
 		}
 	}
 	names := map[string]bool{}
@@ -114,7 +116,7 @@ func (r *AlibabaCloudCSIDriverReconciler) drained(ctx context.Context, driver st
 	}
 	for _, v := range pvc.Items {
 		if (v.Spec.StorageClassName != nil && names[*v.Spec.StorageClassName]) || names[v.Annotations["volume.beta.kubernetes.io/storage-class"]] || v.Annotations["volume.kubernetes.io/storage-provisioner"] == driver {
-			return fmt.Errorf("%s in use by PVC %s/%s", driver, v.Namespace, v.Name)
+			return blocked("%s in use by PVC %s/%s", driver, v.Namespace, v.Name)
 		}
 	}
 	var pods core.PodList
@@ -124,7 +126,7 @@ func (r *AlibabaCloudCSIDriverReconciler) drained(ctx context.Context, driver st
 	for _, pod := range pods.Items {
 		for _, vol := range pod.Spec.Volumes {
 			if vol.CSI != nil && vol.CSI.Driver == driver {
-				return fmt.Errorf("%s in use by inline volume in Pod %s/%s", driver, pod.Namespace, pod.Name)
+				return blocked("%s in use by inline volume in Pod %s/%s", driver, pod.Namespace, pod.Name)
 			}
 		}
 	}
@@ -134,7 +136,7 @@ func (r *AlibabaCloudCSIDriverReconciler) drained(ctx context.Context, driver st
 	}
 	for _, v := range va.Items {
 		if v.Spec.Attacher == driver {
-			return fmt.Errorf("%s in use by VolumeAttachment %s", driver, v.Name)
+			return blocked("%s in use by VolumeAttachment %s", driver, v.Name)
 		}
 	}
 	contents, err := r.snapshots(ctx, "VolumeSnapshotContent")
@@ -144,7 +146,7 @@ func (r *AlibabaCloudCSIDriverReconciler) drained(ctx context.Context, driver st
 	for _, v := range contents {
 		d, _, _ := unstructured.NestedString(v.Object, "spec", "driver")
 		if d == driver {
-			return fmt.Errorf("%s in use by VolumeSnapshotContent %s", driver, v.GetName())
+			return blocked("%s in use by VolumeSnapshotContent %s", driver, v.GetName())
 		}
 	}
 	vs, err := r.snapshots(ctx, "VolumeSnapshot")
@@ -155,17 +157,25 @@ func (r *AlibabaCloudCSIDriverReconciler) drained(ctx context.Context, driver st
 		n, _, _ := unstructured.NestedString(v.Object, "spec", "volumeSnapshotClassName")
 		for _, s := range snaps {
 			if s.Object["driver"] == driver && s.GetName() == n {
-				return fmt.Errorf("%s in use by VolumeSnapshot %s/%s", driver, v.GetNamespace(), v.GetName())
+				return blocked("%s in use by VolumeSnapshot %s/%s", driver, v.GetNamespace(), v.GetName())
 			}
 		}
 		if n == "" {
 			if bound, _, _ := unstructured.NestedString(v.Object, "status", "boundVolumeSnapshotContentName"); bound == "" {
-				return fmt.Errorf("cannot resolve pending VolumeSnapshot %s/%s", v.GetNamespace(), v.GetName())
+				return blocked("cannot resolve pending VolumeSnapshot %s/%s", v.GetNamespace(), v.GetName())
 			}
 		}
 	}
 	return nil
 }
+
+// A successful DELETE only acknowledges the request. A fresh reconciliation
+// must observe absence before advancing to the next group or dropping protection.
+var errDraining = stderrors.New("waiting for owned CSI resources to disappear")
+
+type consumerBlock struct{ error }
+
+func blocked(format string, args ...any) error { return consumerBlock{fmt.Errorf(format, args...)} }
 
 func (r *AlibabaCloudCSIDriverReconciler) lifecycle(ctx context.Context, cr *api.AlibabaCloudCSIDriver) error {
 	deleting := !cr.DeletionTimestamp.IsZero()
@@ -189,7 +199,7 @@ func (r *AlibabaCloudCSIDriverReconciler) lifecycle(ctx context.Context, cr *api
 	if err != nil {
 		return err
 	}
-	var remove []client.Object
+	var workloads, remove []client.Object
 	for _, b := range []struct{ driver, name string }{{diskDriverName, "disk"}, {nasDriverName, "nas"}} {
 		if active[b.driver] {
 			continue
@@ -223,28 +233,62 @@ func (r *AlibabaCloudCSIDriverReconciler) lifecycle(ctx context.Context, cr *api
 				owned = append(owned, obj)
 			}
 		}
-		if len(owned) == 0 {
+		if len(owned) == 0 && !deleting {
 			continue
 		}
 		if err := r.drained(ctx, b.driver, classes.Items, snaps); err != nil {
 			return err
 		}
-		remove = append(remove, owned...)
+		for _, obj := range owned {
+			switch obj.(type) {
+			case *apps.Deployment, *apps.DaemonSet:
+				workloads = append(workloads, obj)
+			default:
+				remove = append(remove, obj)
+			}
+		}
+	}
+	// Keep class names resolvable for late consumers while workloads drain.
+	// Shared permissions are needed until both backends have exited.
+	if len(workloads) > 0 {
+		remove = workloads
+	} else if deleting && len(remove) == 0 {
+		for _, obj := range []client.Object{
+			&core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: serviceAccountName, Namespace: operatorNamespace}},
+			&rbac.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "alibaba-cloud-csi-role"}},
+			&rbac.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "alibaba-cloud-csi-binding"}},
+			&rbac.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "alibabacloud-csi-privileged"}},
+		} {
+			err := r.live().Get(ctx, client.ObjectKeyFromObject(obj), obj)
+			if errors.IsNotFound(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if metav1.IsControlledBy(obj, cr) {
+				remove = append(remove, obj)
+			}
+		}
 	}
 	if len(remove) > 0 {
 		current := &api.AlibabaCloudCSIDriver{}
 		if err := r.live().Get(ctx, client.ObjectKeyFromObject(cr), current); err != nil {
 			return err
 		}
-		if current.ResourceVersion != cr.ResourceVersion {
+		if current.UID != cr.UID || current.ResourceVersion != cr.ResourceVersion {
 			return fmt.Errorf("configuration changed during drain; retry")
 		}
 		for _, o := range remove {
+			if !o.GetDeletionTimestamp().IsZero() {
+				continue
+			}
 			uid, rv := o.GetUID(), o.GetResourceVersion()
-			if err := r.Delete(ctx, o, client.Preconditions{UID: &uid, ResourceVersion: &rv}); client.IgnoreNotFound(err) != nil {
+			if err := r.Delete(ctx, o, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &uid, ResourceVersion: &rv}); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
+		return errDraining
 	}
 	// Keep retired classes for existing consumers, but never keep stale defaults.
 	for i := range classes.Items {

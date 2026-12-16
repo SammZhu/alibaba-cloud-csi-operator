@@ -140,7 +140,10 @@ spec:
 
 ## Authentication
 
-The operator uses **RAM Role Instance Principal** — no AK/SK required:
+The public-cloud sample uses the ECS instance RAM role. On Apsara, use the
+platform's Phase 08 credential settings and [rotation procedure](docs/OPERATIONS.md#credential-rotation).
+For instance roles:
+
 - ECS nodes must have a RAM Role attached with disk-related permissions.
 - The CSI driver fetches temporary tokens from the ECS instance metadata endpoint automatically.
 
@@ -251,9 +254,8 @@ KEEP_CLUSTER=1 ./hack/kind-smoke.sh  # leave it up to inspect (prints KUBECONFIG
 ## Status
 
 ```
-$ kubectl get alicsid -n kube-system
-NAME      DISKREADY   AVAILABLE   AGE
-cluster   true        True        5m
+$ kubectl get alicsid cluster -o jsonpath='{.status.conditions[?(@.type=="Available")].status}{"\n"}'
+True
 ```
 
 ## License

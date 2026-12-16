@@ -13,9 +13,9 @@ Resources controlled by a different object are rejected rather than stolen.
 On upgrade, existing workloads receive their first managed-field record while
 retaining unrelated annotations; subsequent no-op reconciles do not rewrite it.
 
-`Available=True` and each backend's Ready flag require the current Deployment
+`Available=True` requires every enabled backend's current Deployment
 and DaemonSet generations to have completed rollouts. Zero eligible DaemonSet
-nodes are not ready. `Progressing=True` means workloads are pending;
+nodes are not ready. `Progressing=True` covers rollout and pending retirement.
 `Degraded=True` reports reconciliation errors. Status-write errors are retried,
 and LastTransitionTime changes only when a condition's status changes.
 Optional backend Ready booleans may be omitted when false; Conditions remain
@@ -33,8 +33,7 @@ the OLM release packaging guide. Choose only one manager for the same resources.
 
 ```sh
 kubectl get alibabacloudcsidriver cluster -o yaml
-kubectl -n kube-system get deployment csi-disk-controller csi-nas-controller
-kubectl -n kube-system get daemonset csi-disk-node csi-nas-node
+kubectl -n kube-system get deployment,daemonset
 ```
 
 Only inspect enabled backends. Check image pulls, controller/node logs, RAM
@@ -52,6 +51,19 @@ On a dedicated test cluster, delete a driver Deployment and verify automatic
 recreation, change a managed image and verify restoration, then repeat a
 reconcile with no changes and confirm no extra rollout. Run the existing
 Ansible `13-csi-smoke.yml` for real storage acceptance.
+
+## Credential rotation
+
+On the platform, follow [Phase 08](https://github.com/SammZhu/alibaba-openshift/blob/f0715ae6b8f75743ca0c1230ffaf6954994282c4/docs/POST-INSTALL.md)
+with the updated installer. It puts Secret references and a non-sensitive
+`CSI_CREDENTIALS_REVISION` (Secret UID and resourceVersion) in `spec.extraEnv`.
+Only a pod template change triggers a rollout. Updating a Secret alone does
+not refresh an existing container's environment. For standalone installations
+update the referenced Secret in kube-system and change the revision in the
+managed CR. Never store keys in literal environment values. Check each enabled
+controller and node rollout, then verify I/O and snapshot recovery before
+retiring the previous credentials. When reverting to RAM roles remove both
+static references and the marker, then verify the new rollout.
 
 ## Change storage classes
 
@@ -155,6 +167,6 @@ until separately audited. A later platform Phase 08 will reinstall the operator.
 
 ### Offline regression
 
-Run `go test -count=1 ./internal/controller -run 'TestDelayedRetirement|TestProtection'`
+Run `go test -count=1 ./internal/controller -run 'TestDelayedRetirement|TestProtection|TestCredentialRevisionRollout'`
 from the repository root. Fake clients hold workload, driver and service
-account finalizers, simulate a late PVC and resume across reconciler restarts.
+account finalizers, simulate a late PVC and resume across reconciler restarts. The credential test checks disk and NAS controllers and node plugins through rotation and rollback.

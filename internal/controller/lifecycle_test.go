@@ -243,3 +243,71 @@ func TestDelayedRetirement(t *testing.T) {
 		})
 	}
 }
+
+// Phase 08 passes a non-secret Secret UID:resourceVersion alongside secretKeyRef.
+// Verify all managed pod templates change on rotation and drop both on rollback.
+func TestCredentialRevisionRollout(t *testing.T) {
+	ctx := context.Background()
+	scheme := newScheme(t)
+	cr := defaultCR()
+	cr.UID = "driver"
+	cr.Spec.NAS.Enabled = true
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr).WithStatusSubresource(cr).Build()
+	r := &AlibabaCloudCSIDriverReconciler{Client: c, APIReader: c, Scheme: scheme}
+	key := client.ObjectKeyFromObject(cr)
+	previous := map[string]string{}
+	for _, revision := range []string{"secret:1", "secret:2", "secret:2", ""} {
+		checkLifecycle(t, c.Get(ctx, key, cr))
+		cr.Spec.ExtraEnv = nil
+		if revision != "" {
+			cr.Spec.ExtraEnv = []api.EnvVarSpec{
+				{Name: "CSI_CREDENTIALS_REVISION", Value: revision},
+				{Name: "ALIBABA_CLOUD_ACCESS_KEY_ID", SecretKeyRef: &api.SecretKeySelector{Name: "custom-csi", Key: "access_key_id"}},
+				{Name: "ALIBABA_CLOUD_ACCESS_KEY_SECRET", SecretKeyRef: &api.SecretKeySelector{Name: "custom-csi", Key: "access_key_secret"}},
+			}
+		}
+		checkLifecycle(t, c.Update(ctx, cr))
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		checkLifecycle(t, err)
+		for _, backend := range []string{"disk", "nas"} {
+			d := &apps.Deployment{}
+			ds := &apps.DaemonSet{}
+			checkLifecycle(t, c.Get(ctx, client.ObjectKey{Namespace: operatorNamespace, Name: "csi-" + backend + "-controller"}, d))
+			checkLifecycle(t, c.Get(ctx, client.ObjectKey{Namespace: operatorNamespace, Name: "csi-" + backend + "-node"}, ds))
+			for obj, pod := range map[client.Object]core.PodSpec{d: d.Spec.Template.Spec, ds: ds.Spec.Template.Spec} {
+				name := obj.GetName()
+				if previous[name+"-revision"] == revision && previous[name] != obj.GetResourceVersion() {
+					t.Fatalf("%s rewritten on unchanged revision", name)
+				}
+				previous[name+"-revision"] = revision
+				previous[name] = obj.GetResourceVersion()
+				found := false
+				for _, container := range pod.Containers {
+					if container.Name != "csi-plugin" {
+						continue
+					}
+					found = true
+					marker := ""
+					refs := map[string]string{}
+					for _, env := range container.Env {
+						switch env.Name {
+						case "CSI_CREDENTIALS_REVISION":
+							marker = env.Value
+						case "ALIBABA_CLOUD_ACCESS_KEY_ID", "ALIBABA_CLOUD_ACCESS_KEY_SECRET":
+							if env.Value != "" || env.ValueFrom == nil || env.ValueFrom.SecretKeyRef == nil || env.ValueFrom.SecretKeyRef.Name != "custom-csi" {
+								t.Fatalf("%s missing secret reference", name)
+							}
+							refs[env.Name] = env.ValueFrom.SecretKeyRef.Key
+						}
+					}
+					if marker != revision || (revision == "" && len(refs) > 0) || (revision != "" && (refs["ALIBABA_CLOUD_ACCESS_KEY_ID"] != "access_key_id" || refs["ALIBABA_CLOUD_ACCESS_KEY_SECRET"] != "access_key_secret")) {
+						t.Fatalf("%s revision %q, refs %v", name, marker, refs)
+					}
+				}
+				if !found {
+					t.Fatalf("%s lacks plugin", name)
+				}
+			}
+		}
+	}
+}

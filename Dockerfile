@@ -28,7 +28,7 @@ FROM registry.access.redhat.com/ubi9/ubi-micro:latest
 # https://access.redhat.com/documentation/en-us/red_hat_software_certification
 LABEL name="alibaba-cloud-csi-operator" \
       vendor="SammZhu" \
-      version="v0.1.15" \
+      version="v0.1.16" \
       release="1" \
       summary="OLM Operator for Alibaba Cloud CSI Driver on OpenShift External Platform" \
       description="Installs and manages Alibaba Cloud CSI drivers (Disk and NAS) on \

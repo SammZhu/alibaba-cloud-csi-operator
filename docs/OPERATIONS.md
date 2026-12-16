@@ -89,7 +89,7 @@ external classes separately. Turning off profile patching leaves CDI objects alo
 
 ## Disable and uninstall
 
-The following condition reasons require an operator built from this branch.
+The following condition reasons are available starting with v0.1.16.
 The v0.1.15 image predates the additional waits. Check observedGeneration
 against metadata.generation. Read the reason of Available and Progressing.
 

@@ -1,11 +1,10 @@
 # alibaba-cloud-csi-operator
 
-**Operator v0.1.15** ships Linux amd64 images on Quay under
+**Operator v0.1.16** ships Linux amd64 images on Quay under
 `quay.io/samzhu/alibaba-cloud-csi-operator` with the same tag for the
 `-bundle` and `-catalog` repositories. The upstream plugin stays at v1.35.3.
 Review [backend retirement](docs/OPERATIONS.md#disable-and-uninstall) before
-upgrading. The source on this branch adds asynchronous retirement beyond
-v0.1.15. Check the current generation and condition reasons. During
+upgrading. Version v0.1.16 waits for resources to disappear during retirement. Check the current generation and condition reasons. During
 `Draining` or `Uninstalling`, keep the operator running and leave finalizers intact.
 A successful delete request alone does not confirm removal.
 

@@ -78,7 +78,7 @@ metadata:
     operators.operatorframework.io/builder: operator-sdk-v1.42.2
     operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
     support: Sam Choo
-  name: alibaba-cloud-csi-operator.v0.1.15
+  name: alibaba-cloud-csi-operator.v0.1.16
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
@@ -105,7 +105,7 @@ spec:
 
     - **Disk (EBS / cloud disk)** — block storage, ReadWriteOnce (Phase 1)
     - **NAS file storage** — shared file storage, ReadWriteMany (Phase 2)
-    - **Protected retirement** — checks storage consumers before removing a backend. Drain volumes and snapshots before disabling a driver. Keep the manager installed until the CR is gone.
+    - **Protected retirement** — checks consumers and waits for owned workloads and driver resources to disappear before reporting completion. Drain volumes and snapshots before disabling a driver. Keep the manager installed until the CR is gone.
     - **RAM Role authentication** — uses ECS instance metadata (IMDSv2), no AK/SK required
     - **Privileged admission (platform-adaptive)** — on OpenShift, binds the privileged SCC to the CSI node DaemonSet's ServiceAccount; on vanilla Kubernetes (no SCC API), labels the operator namespace for privileged Pod Security Admission instead
     - **StorageClass management** — creates and annotates default StorageClasses
@@ -116,7 +116,7 @@ spec:
     - ECS nodes with RAM Role bound (disk-related IAM policies attached)
     - OLM installed (included in all OpenShift clusters)
 
-    Read the [upgrade and uninstall guide](https://github.com/SammZhu/alibaba-cloud-csi-operator/blob/v0.1.15/docs/OPERATIONS.md) before changing storage. OSS mounts are unsupported.
+    Read the [upgrade and uninstall guide](https://github.com/SammZhu/alibaba-cloud-csi-operator/blob/v0.1.16/docs/OPERATIONS.md) before changing storage. OSS mounts are unsupported.
 
     ## Usage
 
@@ -512,5 +512,5 @@ spec:
     name: csi-node-driver-registrar
   - image: registry.k8s.io/sig-storage/livenessprobe@sha256:4dc0b87ccd69f9865b89234d8555d3a614ab0a16ed94a3016ffd27f8106132ce
     name: livenessprobe
-  replaces: alibaba-cloud-csi-operator.v0.1.14
-  version: 0.1.15
+  replaces: alibaba-cloud-csi-operator.v0.1.15
+  version: 0.1.16

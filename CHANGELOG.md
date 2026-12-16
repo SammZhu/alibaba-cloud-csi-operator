@@ -6,6 +6,18 @@ semantic versioning within the `v0.1.x` line.
 
 ## [Unreleased]
 
+## [v0.1.16] — 2026-12-16
+
+- Recheck consumers between retirement stages. Wait for owned workloads,
+  registrations, classes and uninstall-only permissions to disappear before
+  completing a drain or releasing the storage protection finalizer.
+- Report lifecycle progress through Available and Progressing reasons. Guard
+  status updates against concurrent changes. Keep Degraded compatible with v0.1.15.
+- Cover delayed deletion, late claims, credential rotation and rollback in tests.
+  See [operations](docs/OPERATIONS.md) for the upgrade and recovery procedure.
+- Publish the operator, bundle and catalog for Linux amd64. CSI plugin v1.35.3
+  stays unchanged. Community catalog submission is separate.
+
 ## [v0.1.15] — 2026-12-16
 
 - Report actual rollout status, repair drift and pass driver settings through extraEnv.

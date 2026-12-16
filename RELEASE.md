@@ -1,6 +1,6 @@
 # Release process
 
-Cutting a new operator release, e.g. `v0.1.15`. The maintainer only **bumps the
+Cutting a new operator release, e.g. `v0.1.16`. The maintainer only **bumps the
 version and tags** — CI builds the release image and pins the bundle to it. The
 bundle CSV is hand-maintained (it does not round-trip through `make bundle`, which
 reflows the whole file and dupes `relatedImages`), so CI re-pins the operator
@@ -23,10 +23,12 @@ make test-kind-smoke
 
 ## 1. Prepare the release
 
-For v0.1.15 update Makefile VERSION (without v), config/manager/kustomization.yaml
+For v0.1.16 update Makefile VERSION (without v), config/manager/kustomization.yaml
 newTag, Dockerfile version, CSV name and spec.version, README and CHANGELOG.
-Keep the plugin imageTag at v1.35.3. The community catalog already contains
-the metadata-only v0.1.14 with the same OCP range, so v0.1.15 replaces it.
+Keep the plugin imageTag at v1.35.3. The Quay bundle replaces v0.1.15.
+Before a separate community submission verify the published predecessor in
+each target catalog. If v0.1.14 is still the head, submit v0.1.15 first or
+adjust the community copy of the upgrade graph before validation.
 Check the upgrade graph for every release. Keep the SDK base CSV placeholder.
 The source tag still contains the previous digest until CI pins the published bundle.
 
@@ -75,7 +77,7 @@ operator-level `ci.yaml`). Assemble the submission tree from the committed bundl
 hack/build-community-submission.sh                 # VERSION from Makefile
 #   -> dist/community-operators/operators/alibaba-cloud-csi-operator/{ci.yaml,<ver>/}
 # or set FORK to your local fork path and write into its operators directory:
-hack/build-community-submission.sh 0.1.15 "$FORK/operators"
+hack/build-community-submission.sh 0.1.16 "$FORK/operators"
 ```
 
 It copies `bundle/{manifests,metadata,tests}`, rewrites `bundle.Dockerfile` to
@@ -87,7 +89,7 @@ Then, in a fork of `community-operators-prod`, DCO-sign and PR:
 
 ```sh
 git add operators/alibaba-cloud-csi-operator
-git commit -s -m "operator alibaba-cloud-csi-operator (0.1.15)"
+git commit -s -m "operator alibaba-cloud-csi-operator (0.1.16)"
 git push && gh pr create --repo redhat-openshift-ecosystem/community-operators-prod
 ```
 

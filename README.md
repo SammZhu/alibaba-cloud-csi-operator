@@ -8,6 +8,11 @@ upgrading. Version v0.1.16 waits for resources to disappear during retirement. C
 `Draining` or `Uninstalling`, keep the operator running and leave finalizers intact.
 A successful delete request alone does not confirm removal.
 
+**Before installation or upgrade**, run the [ownership checks](docs/OPERATIONS.md#ownership-checks).
+The development controller refuses to adopt unmanaged objects and accepts only the
+cluster-scoped driver named `cluster`. The published v0.1.16 image can still
+adopt unowned objects. Stop on a collision even when installing that release.
+
 OLM Operator that installs and manages [Alibaba Cloud CSI Driver](https://github.com/kubernetes-sigs/alibaba-cloud-csi-driver)
 on OpenShift clusters running in **External Platform** mode.
 

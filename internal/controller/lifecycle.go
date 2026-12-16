@@ -45,7 +45,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureClass(ctx context.Context, cr *a
 	if err != nil {
 		return err
 	}
-	if !metav1.IsControlledBy(sc, cr) {
+	if !ownedByDriver(sc, cr) {
 		return fmt.Errorf("class %s is not owned by this CR; choose a new name", sc.Name)
 	}
 	if sc.Provisioner != want.Provisioner || !reflect.DeepEqual(sc.Parameters, want.Parameters) || !reflect.DeepEqual(sc.ReclaimPolicy, want.ReclaimPolicy) || !reflect.DeepEqual(sc.VolumeBindingMode, want.VolumeBindingMode) {
@@ -207,13 +207,13 @@ func (r *AlibabaCloudCSIDriverReconciler) lifecycle(ctx context.Context, cr *api
 		var owned []client.Object
 		for i := range classes.Items {
 			sc := &classes.Items[i]
-			if sc.Provisioner == b.driver && metav1.IsControlledBy(sc, cr) {
+			if sc.Provisioner == b.driver && ownedByDriver(sc, cr) {
 				owned = append(owned, sc)
 			}
 		}
 		for i := range snaps {
 			s := &snaps[i]
-			if s.Object["driver"] == b.driver && metav1.IsControlledBy(s, cr) {
+			if s.Object["driver"] == b.driver && ownedByDriver(s, cr) {
 				owned = append(owned, s)
 			}
 		}
@@ -229,7 +229,7 @@ func (r *AlibabaCloudCSIDriverReconciler) lifecycle(ctx context.Context, cr *api
 			if err != nil {
 				return err
 			}
-			if metav1.IsControlledBy(obj, cr) {
+			if ownedByDriver(obj, cr) {
 				owned = append(owned, obj)
 			}
 		}
@@ -266,7 +266,7 @@ func (r *AlibabaCloudCSIDriverReconciler) lifecycle(ctx context.Context, cr *api
 			if err != nil {
 				return err
 			}
-			if metav1.IsControlledBy(obj, cr) {
+			if ownedByDriver(obj, cr) {
 				remove = append(remove, obj)
 			}
 		}
@@ -293,7 +293,7 @@ func (r *AlibabaCloudCSIDriverReconciler) lifecycle(ctx context.Context, cr *api
 	// Keep retired classes for existing consumers, but never keep stale defaults.
 	for i := range classes.Items {
 		sc := &classes.Items[i]
-		if active[sc.Provisioner] && !desired[sc.Name] && metav1.IsControlledBy(sc, cr) {
+		if active[sc.Provisioner] && !desired[sc.Name] && ownedByDriver(sc, cr) {
 			old := sc.DeepCopy()
 			setDefaults(sc, nil, defaultClass, virtClass, "storageclass.beta.kubernetes.io/is-default-class")
 			if err := r.patchChanged(ctx, old, sc); err != nil {
@@ -307,7 +307,7 @@ func (r *AlibabaCloudCSIDriverReconciler) lifecycle(ctx context.Context, cr *api
 	}
 	for i := range snaps {
 		s := &snaps[i]
-		if active[diskDriverName] && metav1.IsControlledBy(s, cr) && (!cr.Spec.Disk.Snapshot.Enabled || s.GetName() != snapName) {
+		if active[diskDriverName] && ownedByDriver(s, cr) && (!cr.Spec.Disk.Snapshot.Enabled || s.GetName() != snapName) {
 			old := s.DeepCopy()
 			setDefaults(s, nil, snapshotDefault)
 			if err := r.patchChanged(ctx, old, s); err != nil {

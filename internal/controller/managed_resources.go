@@ -106,6 +106,14 @@ func objectMap(obj client.Object) (map[string]interface{}, error) {
 	return out, err
 }
 
+// Require the same controller identity for writes and retirement. A name,
+// label or historical managed-manifest annotation cannot confer ownership.
+func ownedByDriver(obj metav1.Object, cr *csiv1alpha1.AlibabaCloudCSIDriver) bool {
+	ref := metav1.GetControllerOf(obj)
+	return ref != nil && cr.UID != "" && ref.UID == cr.UID && ref.Name == cr.Name &&
+		ref.Kind == "AlibabaCloudCSIDriver" && ref.APIVersion == csiv1alpha1.GroupVersion.String()
+}
+
 func (r *AlibabaCloudCSIDriverReconciler) createOrUpdate(ctx context.Context, cr *csiv1alpha1.AlibabaCloudCSIDriver, obj client.Object) error {
 	if err := controllerutil.SetControllerReference(cr, obj, r.Scheme); err != nil {
 		return err
@@ -123,12 +131,10 @@ func (r *AlibabaCloudCSIDriverReconciler) createOrUpdate(ctx context.Context, cr
 		return err
 	}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		existing := obj.DeepCopyObject().(client.Object)
-		reader := r.APIReader
-		if reader == nil {
-			reader = r.Client
-		}
-		if err := reader.Get(ctx, client.ObjectKeyFromObject(obj), existing); err != nil {
+		// A missing field in the live response must never inherit the
+		// desired owner reference from the object used for creation.
+		existing := reflect.New(reflect.TypeOf(obj).Elem()).Interface().(client.Object)
+		if err := r.live().Get(ctx, client.ObjectKeyFromObject(obj), existing); err != nil {
 			if !apierrors.IsNotFound(err) {
 				return err
 			}
@@ -141,8 +147,8 @@ func (r *AlibabaCloudCSIDriverReconciler) createOrUpdate(ctx context.Context, cr
 			fresh.SetAnnotations(a)
 			return r.Create(ctx, fresh)
 		}
-		if owner := metav1.GetControllerOf(existing); owner != nil && owner.UID != cr.UID {
-			return fmt.Errorf("%s is controlled by another object", existing.GetName())
+		if !ownedByDriver(existing, cr) {
+			return fmt.Errorf("%T %s is not controlled by this driver; verify ownership before migration", existing, client.ObjectKeyFromObject(existing))
 		}
 		previous := map[string]interface{}{}
 		if raw := existing.GetAnnotations()[managedManifestAnnotation]; raw != "" {
@@ -158,7 +164,7 @@ func (r *AlibabaCloudCSIDriverReconciler) createOrUpdate(ctx context.Context, cr
 		meta := merged["metadata"].(map[string]interface{})
 		// The merge can preserve an unmanaged annotation map by reference.
 		// Copy it before adding our record so the no-op comparison still sees
-		// the unmodified current object, especially on first-time adoption.
+		// the unmodified current object, including upgrades.
 		existingAnnotations, _ := meta["annotations"].(map[string]interface{})
 		a := map[string]interface{}{}
 		for k, v := range existingAnnotations {

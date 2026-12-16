@@ -72,7 +72,7 @@ func defaultCR() *csiv1alpha1.AlibabaCloudCSIDriver {
 		// would make SetControllerReference treat the owner as namespaced and
 		// reject owning the cluster-scoped children (CSIDriver/StorageClass/RBAC).
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "cluster",
+			Name: "cluster", UID: "test-driver",
 		},
 		Spec: csiv1alpha1.AlibabaCloudCSIDriverSpec{
 			Disk: csiv1alpha1.DiskSpec{

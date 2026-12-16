@@ -97,6 +97,17 @@ OPERATOR_PID=$!
 sleep 3
 kill -0 "$OPERATOR_PID" 2>/dev/null || { echo "ERROR: operator exited early"; cat "$OPERATOR_LOG"; exit 1; }
 
+# Validate API admission and a real no-owner collision in this disposable cluster.
+if denial="$(kubectl create --dry-run=server -f - 2>&1 <<'BAD'
+apiVersion: csi.alibabacloud.com/v1alpha1
+kind: AlibabaCloudCSIDriver
+metadata: {name: second}
+spec: {}
+BAD
+)"; then echo "unexpected second driver"; exit 1; fi
+[[ "$denial" == *"driver name must be cluster"* ]] || { echo "$denial"; exit 1; }
+kubectl -n kube-system create serviceaccount alibaba-cloud-csi-sa
+
 # ---- apply the CR ----------------------------------------------------------
 echo "==> applying AlibabaCloudCSIDriver CR (disk[3 SCs incl Block]+nas+snapshot+storageProfile)"
 kubectl apply -f - <<'CR'
@@ -123,6 +134,11 @@ spec:
   imageTag: v1.35.3
   auth: { ramToken: v2 }
 CR
+
+kubectl wait alicsid/cluster --for=condition=Degraded --timeout=60s
+kubectl get alicsid cluster -o json | grep -q 'not controlled by this driver'
+[[ -z "$(kubectl -n kube-system get sa alibaba-cloud-csi-sa -o jsonpath='{.metadata.ownerReferences}')" ]]
+kubectl -n kube-system delete serviceaccount alibaba-cloud-csi-sa
 
 # ---- wait for reconcile ----------------------------------------------------
 echo "==> waiting for reconciliation (Available=False without cloud)"

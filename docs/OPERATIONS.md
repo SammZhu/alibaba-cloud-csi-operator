@@ -10,7 +10,7 @@ recheck also covers optional dependencies and missed events. Pending workloads
 are rechecked after ten seconds. A CR status update alone does not trigger a
 workload rollout. API-defaulted fields and unrelated annotations are preserved.
 Resources controlled by a different object are rejected rather than stolen.
-On upgrade, existing workloads receive their first managed-field record while
+On upgrade, workloads already controlled by this CR receive their first managed-field record while
 retaining unrelated annotations; subsequent no-op reconciles do not rewrite it.
 
 `Available=True` requires every enabled backend's current Deployment
@@ -24,6 +24,38 @@ No health probe provisions billable storage: use a separate live PVC/read/write
 check after rollout. An OSS mount request is rejected as unsupported. Explicitly enabling snapshots
 without the VolumeSnapshotClass API reports Degraded and retries after the API
 is installed.
+
+## Ownership checks
+
+Run these read-only checks against the intended cluster before choosing either
+install path. Skip the driver query only on a fresh cluster without that CRD.
+Check the snapshot API separately where installed.
+
+```sh
+kubectl config current-context
+kubectl get alibabacloudcsidrivers.csi.alibabacloud.com -o yaml
+kubectl -n kube-system get sa/alibaba-cloud-csi-sa deployment/csi-disk-controller deployment/csi-nas-controller daemonset/csi-disk-node daemonset/csi-nas-node --ignore-not-found -o yaml
+kubectl get clusterrole/alibaba-cloud-csi-role clusterrolebinding/alibaba-cloud-csi-binding clusterrolebinding/alibabacloud-csi-privileged csidriver/diskplugin.csi.alibabacloud.com csidriver/nasplugin.csi.alibabacloud.com --ignore-not-found -o yaml
+kubectl get storageclasses -o yaml
+kubectl get volumesnapshotclasses.snapshot.storage.k8s.io -o yaml
+```
+
+The only supported CR is cluster-scoped and named `cluster`. If a differently
+named CR exists, stop before changing the CRD. Migrate its consumers and retire
+it with its current manager and protection intact. Check every existing target
+object, including the configured class names. Its controller reference must
+match the driver's API version, kind, name and UID. On a fresh install any
+existing target is a collision. Check historical records for prior unintended
+adoption before uninstalling an older deployment.
+
+With the development controller a collision reports Degraded and leaves the
+conflicting object unchanged. The new CRD also rejects additional names.
+v0.1.16 does not include these safeguards. Stop on an unknown owner, even
+with a managed-manifest annotation. There is no automatic transfer or force
+switch. For a legacy migration, inventory UIDs, back up manifests and data,
+obtain owner approval, migrate consumers and let the verified original manager
+retire the old objects before retrying. Never add owner references by hand
+or remove finalizers to bypass a conflict.
 
 ## Install and inspect
 
@@ -48,6 +80,8 @@ reconciles, default/annotation preservation and status-write failures.
 `make test-kind-smoke` creates the managed resources and expects pending health
 without Alibaba Cloud. Run from the repository root with Go, kind, kubectl,
 Docker or Podman and network access for dependencies and snapshot CRDs.
+The smoke test first rejects a second CR name and checks that a pre-existing
+ServiceAccount stays unowned. It removes only its own disposable fixture.
 The teardown phase injects a temporary finalizer in the disposable cluster.
 With disk disabled, expect `Available.reason` to move from `Blocked` to
 `Draining` and back to `Blocked` for a late PVC. Only deleting the test claim

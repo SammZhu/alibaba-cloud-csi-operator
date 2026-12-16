@@ -376,6 +376,7 @@ type AlibabaCloudCSIDriverStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:validation:XValidation:rule="self.metadata.name == 'cluster'",message="driver name must be cluster"
 // +kubebuilder:resource:scope=Cluster,shortName=alicsid
 // +kubebuilder:printcolumn:name="DiskReady",type=boolean,JSONPath=`.status.diskDriverReady`
 // +kubebuilder:printcolumn:name="NASReady",type=boolean,JSONPath=`.status.nasDriverReady`

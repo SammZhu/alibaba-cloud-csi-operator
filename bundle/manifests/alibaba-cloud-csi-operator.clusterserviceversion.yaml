@@ -62,7 +62,7 @@ metadata:
     categories: Storage
     certified: "false"
     com.redhat.openshift.versions: v4.15-v4.22
-    containerImage: quay.io/samzhu/alibaba-cloud-csi-operator@sha256:64cfe326c1d15754963e5c927aa5ccbc2f54078589aa3579856f57de73a3e1dd
+    containerImage: quay.io/samzhu/alibaba-cloud-csi-operator@sha256:9a9b1f8adcfa4cb6cb3fdae64d7e933ba84f86a8ee078a3b8132a0d1fba83ea3
     createdAt: "2026-12-16T00:00:00Z"
     repository: https://github.com/SammZhu/alibaba-cloud-csi-operator
     description: Installs and manages Alibaba Cloud CSI drivers (Disk/NAS) on
@@ -394,7 +394,7 @@ spec:
                   value: registry.k8s.io/sig-storage/csi-node-driver-registrar@sha256:f6717ce72a2615c7fbc746b4068f788e78579c54c43b8716e5ce650d97af2df1
                 - name: RELATED_IMAGE_LIVENESSPROBE
                   value: registry.k8s.io/sig-storage/livenessprobe@sha256:4dc0b87ccd69f9865b89234d8555d3a614ab0a16ed94a3016ffd27f8106132ce
-                image: quay.io/samzhu/alibaba-cloud-csi-operator@sha256:64cfe326c1d15754963e5c927aa5ccbc2f54078589aa3579856f57de73a3e1dd
+                image: quay.io/samzhu/alibaba-cloud-csi-operator@sha256:9a9b1f8adcfa4cb6cb3fdae64d7e933ba84f86a8ee078a3b8132a0d1fba83ea3
                 livenessProbe:
                   httpGet:
                     path: /healthz
@@ -498,7 +498,7 @@ spec:
     name: Sam Choo
     url: https://github.com/SammZhu
   relatedImages:
-  - image: quay.io/samzhu/alibaba-cloud-csi-operator@sha256:64cfe326c1d15754963e5c927aa5ccbc2f54078589aa3579856f57de73a3e1dd
+  - image: quay.io/samzhu/alibaba-cloud-csi-operator@sha256:9a9b1f8adcfa4cb6cb3fdae64d7e933ba84f86a8ee078a3b8132a0d1fba83ea3
     name: manager
   - image: registry.k8s.io/sig-storage/csi-provisioner@sha256:d078dc174323407e8cc6f0f9abd4efaac5db27838f1564d0253d5e3233e3f17f
     name: csi-provisioner

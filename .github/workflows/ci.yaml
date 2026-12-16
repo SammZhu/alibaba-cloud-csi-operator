@@ -9,7 +9,7 @@ on:
     # proposes the version to the alibaba-openshift deploy repo (sync-deploy-tag).
     tags: ["v*"]
   pull_request:
-    branches: ["main", "fix/p1-csi-reconciliation-health"]
+    branches: ["main"]
 
 jobs:
   build-test:

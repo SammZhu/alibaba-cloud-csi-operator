@@ -62,6 +62,11 @@
           vars:
             csv_file: "{{ manifests }}/{{ csv_name }}"
 
+        - name: Verify staged OLM permissions and owned API
+          ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", "{{ source }}/hack/olm_policy.py", "{{ manifests }}"]
+          changed_when: false
+
         - name: Report the isolated bundle directory
           ansible.builtin.debug:
             msg: "Rendered {{ stage.path }}/bundle with {{ dev_operator }}"
@@ -86,26 +91,8 @@
                 chdir: "{{ stage.path }}"
               changed_when: true
 
-            - name: Create a stopped container for inspection
-              ansible.builtin.command:
-                argv: [podman, create, --pull=never, "{{ dev_bundle }}", /unused]
-              register: scratch
-              changed_when: true
-
-            - name: Inspect the packaged CSV before any push
-              block:
-                - name: Extract the CSV from the local image
-                  ansible.builtin.command:
-                    argv: [podman, cp, "{{ scratch.stdout }}:/manifests/{{ csv_name }}", "{{ stage.path }}/built.yaml"]
-                  changed_when: true
-
-                - name: Verify the packaged manager digest
-                  ansible.builtin.include_tasks: tasks/check-manager.yml
-                  vars:
-                    csv_file: "{{ stage.path }}/built.yaml"
-              always:
-                - name: Remove only our inspection container
-                  ansible.builtin.command:
-                    argv: [podman, rm, "{{ scratch.stdout }}"]
-                  changed_when: true
-                  when: scratch.stdout is match('^[0-9a-f]{64}$')
+            - name: Validate the packaged development manifests
+              ansible.builtin.include_tasks: tasks/inspect-bundle.yml
+              vars:
+                inspect_image: "{{ dev_bundle }}"
+                inspect_operator: "{{ dev_operator }}"

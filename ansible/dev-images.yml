@@ -15,6 +15,11 @@
           - dev_tag is match('^dev-[A-Za-z0-9_.-]+$')
           - not ansible_check_mode
 
+    - name: Refuse unsafe source manifests before any build or push
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/../hack/olm_policy.py"]
+      changed_when: false
+
     - name: Allocate a receipt directory
       ansible.builtin.tempfile:
         state: directory
@@ -77,7 +82,7 @@
     catalog_ref: "{{ dev_catalog }}"
     bundle_ref: "{{ dev_registry }}/alibaba-cloud-csi-operator-bundle@{{ bundle_digest }}"
     operator_ref: "{{ dev_operator }}"
-    manifest_path: "{{ stage.path }}/built.yaml"
+    manifest_path: "{{ inspection.path }}/manifests/alibaba-cloud-csi-operator.clusterserviceversion.yaml"
 
 - name: Publish only the verified development catalog
   hosts: localhost

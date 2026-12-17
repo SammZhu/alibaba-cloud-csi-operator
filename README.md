@@ -20,7 +20,7 @@ on OpenShift clusters running in **External Platform** mode.
 > **New here? Run `make demo`.** It runs the operator against a throwaway local
 > [kind](https://kind.sigs.k8s.io/) cluster and watches it reconcile a full CSI
 > driver in ~5 minutes — **no Alibaba account, no storage spend**. Then read
-> **[docs/QUICKSTART.md](docs/QUICKSTART.md)** for real-cluster (OLM) use and to
+> **[docs/QUICKSTART.md](docs/QUICKSTART.md)** for the Ansible deployment and to
 > figure out [which project you need](docs/QUICKSTART.md#3-which-project-do-i-need).
 
 ## Overview
@@ -169,9 +169,9 @@ Keep the operator running until the CR disappears.
 
 ## Install on OpenShift
 
-For the full platform, use the companion alibaba-openshift Ansible
-`site-post.yml` entry point; it installs this operator and its CR from the sibling
-checkout. See [QUICKSTART](docs/QUICKSTART.md#2-use-it-for-real).
+Use the companion alibaba-openshift Ansible installation guide. Its Phase 08
+deploys the operator directly. Use site-post only for a registered rerun with
+the Worker credentials prepared. See [QUICKSTART](docs/QUICKSTART.md#2-use-it-for-real).
 
 For an existing cluster's lower-level manifest deployment, the paths below exist
 in this repository. They use the operator image tag in config/manager; they do
@@ -274,6 +274,9 @@ See [platform release review](RELEASE.md#platform-release-review) before changin
 
 ### Offline recovery and OLM checks
 
+Run `python3 hack/olm_policy.py` with PyYAML before packaging. The
+[OLM permissions guide](docs/OPERATIONS.md#olm-permissions) covers install
+approval, cluster-wide role review and the explicit administrator verbs.
 Follow [restart and rollback checks](docs/OPERATIONS.md#recovery-after-a-restart)
 from the repository root. The restart test covers Disk alone and Disk with NAS.
 `python3 hack/test-dev-bundle.py` uses local tool doubles and SQLite. Development

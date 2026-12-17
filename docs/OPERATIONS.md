@@ -59,7 +59,7 @@ or remove finalizers to bypass a conflict.
 
 ## Install and inspect
 
-Use the companion alibaba-openshift Ansible `site-post.yml` for the full platform.
+Follow [the Ansible installation sequence](QUICKSTART.md#2-use-it-for-real) for the full platform.
 QUICKSTART.md also documents the existing lower-level manifest path and links
 the OLM release packaging guide. Choose only one manager for the same resources.
 
@@ -98,9 +98,40 @@ recreation, change a managed image and verify restoration, then repeat a
 reconcile with no changes and confirm no extra rollout. Run the existing
 Ansible `13-csi-smoke.yml` for real storage acceptance.
 
+## OLM permissions
+
+For a separate OLM installation, review the [Red Hat OLM Classic advisory](https://access.redhat.com/security/vulnerabilities/RHSB-2026-022)
+and verify the fixed cluster, role aggregation settings and exceptions before
+approving a plan. Use manual InstallPlan approval. Review the CSV, dependency
+CSVs, catalog digest, manager account, SCC use and effective bindings. The
+driver CRD is cluster-scoped even with a single-namespace OperatorGroup.
+Keep driver writes with platform administrators. Do not aggregate the supplied
+helper roles into tenant roles or grant the manager credential minting rights.
+Check an actual tenant context for denied cluster-wide driver writes and verify
+legitimate administrator access on a disposable cluster.
+
+From the checkout root with Python 3, PyYAML and ansible-core installed, run
+
+```sh
+python3 hack/olm_policy.py
+python3 hack/test-dev-bundle.py
+```
+
+The first compares the CSV manager grants with config/rbac, requires one
+cluster-scoped driver API and checks unbound helper roles. The second uses
+local tool doubles to exercise packaged manifest and catalog checks, including
+a changed account, CRD scope, wildcard grant and image digest drift.
+Development and release jobs inspect all packaged manifests before pushing
+the bundle. The index check verifies the embedded CSV permissions before the
+catalog push. On any mismatch, discard the candidate and review the source
+and packaged manifests together. Earlier pushes may already exist.
+The admin helper now lists explicit verbs including deletecollection on the
+driver resource. Existing published v0.1.16 artifacts and installed roles
+remain unchanged until separately upgraded. Audit those grants independently.
+
 ## Credential rotation
 
-On the platform, follow [Phase 08](https://github.com/SammZhu/alibaba-openshift/blob/f0715ae6b8f75743ca0c1230ffaf6954994282c4/docs/POST-INSTALL.md)
+On the platform, follow [Phase 08](https://github.com/SammZhu/alibaba-openshift/blob/main/docs/POST-INSTALL.md)
 with the updated installer. It puts Secret references and a non-sensitive
 `CSI_CREDENTIALS_REVISION` (Secret UID and resourceVersion) in `spec.extraEnv`.
 Only a pod template change triggers a rollout. Updating a Secret alone does

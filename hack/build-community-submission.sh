@@ -39,6 +39,8 @@ OPERATORS_DIR="${2:-$here/dist/community-operators/operators}"
 bundle_csv="bundle/manifests/${OPERATOR}.clusterserviceversion.yaml"
 [ -f "$bundle_csv" ] || { echo "ERROR: $bundle_csv not found — run from the operator repo"; exit 2; }
 
+python3 hack/olm_policy.py
+
 # Guard: the committed bundle must be digest-pinned — never submit a tag-based
 # operator image. (`make bundle-pin-operator` sets @sha256; see RELEASE.md.)
 if grep -qE "image: quay.io/samzhu/${OPERATOR}:v" "$bundle_csv"; then

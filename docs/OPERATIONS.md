@@ -268,3 +268,31 @@ For offline controller checks run
 With local envtest binaries set KUBEBUILDER_ASSETS and run
 `go test -tags integration ./internal/controller -run TestAPIFieldRemoval`.
 Kind checks selector replacement against the API with `make demo`.
+
+## Recovery after a restart
+
+Before a maintenance test record the driver UID, generation, current Secret
+reference and snapshot class. If a snapshot is pending, keep its PVC, class
+and content. Restarting the operator does not resume data movement itself.
+Check the external snapshotter and wait for readyToUse before restore.
+A blocked disable must retain protection. Restore the original disk setting
+on the same owner, wait for current status and check both workload rollouts.
+On an interrupted platform regression use the installer's run-specific
+recovery procedure. Never erase the run annotation to force a retry.
+
+From the repository root with cached Go dependencies run
+
+```sh
+go test -count=1 ./internal/controller -run TestRestartWithSnapshotAndCredentialRollback
+```
+
+The test recreates the controller against persisted fake objects, starting
+with an older CR without an explicit plugin tag. It verifies a pending
+snapshot blocks retirement across two restarts and rotates Secret references
+on Disk and NAS workloads before restoring the original reference.
+It does not read Secret values or prove cloud-side credential validity.
+
+For a local catalog check, run `python3 hack/test-dev-bundle.py`. It stages
+a synthetic SQLite index and exercises the Ansible pre-push check against a
+wrong bundle path and a wrong manager. Real catalog builds require opm v1.55.0
+and a single stable channel. Retain both earlier push receipts on failure.

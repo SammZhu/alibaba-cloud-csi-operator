@@ -45,7 +45,12 @@ git tag "$TAG" HEAD && git push origin "refs/tags/$TAG"
 
 Tag CI builds the operator, checks the container and uses the registry digest
 to pin all three manager references before publishing the bundle and catalog.
-It commits the digest back to main with [skip ci]. The platform proposal
+The catalog is built from the pushed bundle digest. Before catalog push
+`ansible/verify-index.yml` inspects the local opm SQLite database, checks the
+single stable head, bundle digest and three manager references. A mismatch
+stops publication of the catalog. Inspect earlier pushes before retrying,
+and never overwrite a released version. Exercise failures offline with
+`python3 hack/test-dev-bundle.py`. CI commits the digest back to main with [skip ci]. The platform proposal
 uses the tagged source commit. Run CI manually on the digest commit to verify
 the published CSV. OperatorHub submission is separate.
 
@@ -148,3 +153,8 @@ Review both public and Apsara pins, retain any required downstream changes,
 and record live acceptance before merging. Rebase and retest overlapping
 proposals. Run `python3 hack/test-platform-release.py` at this repository root
 to exercise the push and draft commands with local stand-ins.
+
+When reviewing a platform candidate, compare the optional
+`custom_manifests/04-csi-catalogsource.yaml` reference with the catalog digest
+in `ansible/vars/images.yml`. The draft stages both files and the mirror script.
+The installer must support this pin before the next tagged release.

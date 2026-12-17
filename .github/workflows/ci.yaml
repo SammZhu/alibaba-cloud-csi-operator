@@ -315,7 +315,16 @@ jobs:
           echo "OPERATOR_DIGEST=$DIGEST"     >> "$GITHUB_ENV"
           make bundle-build
           podman push --digestfile=/tmp/bundle.digest ${{ steps.tags.outputs.bundle_img }}
-          make catalog-build BUNDLE_IMGS=${{ steps.tags.outputs.bundle_img }}
+          BUNDLE_DIGEST=$(cat /tmp/bundle.digest)
+          [[ "$BUNDLE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          BUNDLE_REF="$IMG_REPO-bundle@$BUNDLE_DIGEST"
+          make catalog-build BUNDLE_IMGS="$BUNDLE_REF"
+          python3 -m venv "$RUNNER_TEMP/verify-index"
+          "$RUNNER_TEMP/verify-index/bin/pip" install ansible-core PyYAML
+          "$RUNNER_TEMP/verify-index/bin/ansible-playbook" -i localhost, ansible/verify-index.yml \
+            -e "operator_ref=$IMG_REPO@$DIGEST" -e "bundle_ref=$BUNDLE_REF" \
+            -e "catalog_ref=${{ steps.tags.outputs.catalog_img }}" \
+            -e "manifest_path=$(realpath bundle/manifests/*.clusterserviceversion.yaml)"
           podman push --digestfile=/tmp/catalog.digest ${{ steps.tags.outputs.catalog_img }}
           for artifact in operator bundle catalog; do
             digest=$(cat "/tmp/$artifact.digest")
@@ -435,7 +444,7 @@ jobs:
           branch="candidate/csi-$TAG-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ansible/vars/images.yml scripts/build-mirror-tarball.sh
+          git add ansible/vars/images.yml scripts/build-mirror-tarball.sh custom_manifests/04-csi-catalogsource.yaml
           git commit -m "Propose csi $TAG for platform testing"
           git push origin "HEAD:refs/heads/$branch"
           gh pr create --repo SammZhu/alibaba-openshift --base main --head "$branch" --draft \

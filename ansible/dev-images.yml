@@ -1,0 +1,82 @@
+---
+- name: Publish a development operator to a private namespace
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    operator_repo: "{{ dev_registry }}/alibaba-cloud-csi-operator"
+    operator_tag: "{{ operator_repo }}:{{ dev_tag }}"
+  tasks:
+    - name: Require an explicit sandbox destination
+      ansible.builtin.assert:
+        that:
+          - dev_registry is match('^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)+$')
+          - not dev_registry.startswith('quay.io/samzhu')
+          - dev_tag is match('^dev-[A-Za-z0-9_.-]+$')
+          - not ansible_check_mode
+
+    - name: Allocate a receipt directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: receipts
+
+    - name: Build the development operator
+      ansible.builtin.command:
+        argv: [podman, build, --platform, linux/amd64, -t, "{{ operator_tag }}", .]
+        chdir: "{{ playbook_dir }}/.."
+      changed_when: true
+
+    - name: Push the operator and capture the registry digest
+      ansible.builtin.command:
+        argv: [podman, push, "--digestfile={{ receipts.path }}/operator", "{{ operator_tag }}"]
+      changed_when: true
+
+    - name: Bind the build to this push
+      ansible.builtin.set_fact:
+        dev_operator: "{{ operator_repo }}@{{ lookup('file', receipts.path ~ '/operator') | trim }}"
+        dev_bundle: "{{ operator_repo }}-bundle:{{ dev_tag }}"
+        dev_catalog: "{{ operator_repo }}-catalog:{{ dev_tag }}"
+
+- ansible.builtin.import_playbook: dev-bundle.yml
+
+- name: Publish the verified bundle and development catalog
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require the post-build verification
+      ansible.builtin.assert:
+        that:
+          - not render_only | default(false) | bool
+          - not verify_only | default(false) | bool
+          - manager_refs == [dev_operator, dev_operator, dev_operator]
+          - dev_bundle == dev_registry ~ '/alibaba-cloud-csi-operator-bundle:' ~ dev_tag
+          - dev_catalog == dev_registry ~ '/alibaba-cloud-csi-operator-catalog:' ~ dev_tag
+
+    - name: Push the verified development bundle
+      ansible.builtin.command:
+        argv: [podman, push, "--digestfile={{ receipts.path }}/bundle", "{{ dev_bundle }}"]
+      changed_when: true
+
+    - name: Resolve the immutable catalog input
+      ansible.builtin.set_fact:
+        bundle_digest: "{{ lookup('file', receipts.path ~ '/bundle') | trim }}"
+
+    - name: Check the bundle push receipt
+      ansible.builtin.assert:
+        that: bundle_digest is match('^sha256:[0-9a-f]{64}$')
+
+    - name: Create a standalone index from the published bundle
+      ansible.builtin.command:
+        argv: [opm, index, add, --container-tool, podman, --mode, semver, --tag, "{{ dev_catalog }}",
+               --bundles, "{{ dev_registry }}/alibaba-cloud-csi-operator-bundle@{{ bundle_digest }}"]
+      changed_when: true
+
+    - name: Push the development catalog
+      ansible.builtin.command:
+        argv: [podman, push, "--digestfile={{ receipts.path }}/catalog", "{{ dev_catalog }}"]
+      changed_when: true
+
+    - name: Report the catalog and receipts
+      ansible.builtin.debug:
+        msg: "{{ dev_catalog }} uses {{ dev_operator }}. Push receipts are in {{ receipts.path }}."

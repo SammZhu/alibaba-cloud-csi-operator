@@ -16,6 +16,48 @@ import (
 
 const managedManifestAnnotation = "csi.alibabacloud.com/managed-manifest"
 
+func namedList(items []interface{}) bool {
+	for _, v := range items {
+		m, ok := v.(map[string]interface{})
+		if !ok {
+			return false
+		}
+		if name, ok := m["name"].(string); !ok || name == "" {
+			return false
+		}
+	}
+	return len(items) > 0
+}
+
+// Tolerations have no name. Match the taint key and effect instead of
+// carrying stale values between unrelated positions in a changing list.
+func mergeTolerations(current interface{}, want []interface{}, previous interface{}) []interface{} {
+	have, _ := current.([]interface{})
+	old, _ := previous.([]interface{})
+	type key struct{ taint, effect string }
+	identity := func(v interface{}) key {
+		m, _ := v.(map[string]interface{})
+		taint, _ := m["key"].(string)
+		effect, _ := m["effect"].(string)
+		return key{taint, effect}
+	}
+	managed := map[key]bool{}
+	for _, v := range old {
+		managed[identity(v)] = true
+	}
+	out := make([]interface{}, 0, len(want))
+	for _, v := range want {
+		managed[identity(v)] = true
+		out = append(out, v)
+	}
+	for _, v := range have {
+		if !managed[identity(v)] {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 // mergeManifest owns fields present in the manifest and removes fields dropped
 // from its previous version. Other fields (API defaults, injected metadata and
 // admission defaults) survive. Named lists use element identity, not position.
@@ -29,26 +71,46 @@ func mergeManifest(current, desired, previous interface{}) interface{} {
 		}
 		for k := range old {
 			if _, exists := want[k]; !exists {
+				// A whole field may disappear through omitempty. Prune only
+				// the keys that we wrote, retaining admission-injected peers.
 				delete(out, k)
+				switch prior := old[k].(type) {
+				case map[string]interface{}:
+					// EnvVar.valueFrom is a union. Keeping a defaulted
+					// secretKeyRef would invalidate a replacement literal.
+					if len(prior) > 0 && k != "valueFrom" {
+						rest := mergeManifest(have[k], map[string]interface{}{}, prior).(map[string]interface{})
+						if len(rest) > 0 {
+							out[k] = rest
+						}
+					}
+				case []interface{}:
+					if k == "tolerations" {
+						if rest := mergeTolerations(have[k], nil, prior); len(rest) > 0 {
+							out[k] = rest
+						}
+					} else if namedList(prior) {
+						rest := mergeManifest(have[k], []interface{}{}, prior).([]interface{})
+						if len(rest) > 0 {
+							out[k] = rest
+						}
+					}
+				}
 			}
 		}
 		for k, v := range want {
-			out[k] = mergeManifest(have[k], v, old[k])
+			if list, ok := v.([]interface{}); ok && k == "tolerations" {
+				out[k] = mergeTolerations(have[k], list, old[k])
+			} else {
+				out[k] = mergeManifest(have[k], v, old[k])
+			}
 		}
 		return out
 	}
 	if want, ok := desired.([]interface{}); ok {
 		have, _ := current.([]interface{})
 		old, _ := previous.([]interface{})
-		named := len(want) > 0
-		for _, v := range want {
-			m, ok := v.(map[string]interface{})
-			if !ok || m["name"] == nil {
-				named = false
-				break
-			}
-		}
-		if named {
+		if namedList(want) || (len(want) == 0 && namedList(old)) {
 			index := func(items []interface{}) map[string]interface{} {
 				out := map[string]interface{}{}
 				for _, v := range items {
@@ -179,7 +241,9 @@ func (r *AlibabaCloudCSIDriverReconciler) createOrUpdate(ctx context.Context, cr
 		if err != nil {
 			return err
 		}
-		updated := existing.DeepCopyObject().(client.Object)
+		// Unmarshal reuses non-nil maps and slice elements. Start empty so
+		// removed selectors and old EnvVar sources cannot leak into the patch.
+		updated := reflect.New(reflect.TypeOf(obj).Elem()).Interface().(client.Object)
 		if err := json.Unmarshal(data, updated); err != nil {
 			return err
 		}

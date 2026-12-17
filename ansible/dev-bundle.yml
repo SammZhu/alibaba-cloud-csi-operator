@@ -1,0 +1,111 @@
+---
+- name: Render and verify a development OLM bundle without editing the release CSV
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    source: "{{ playbook_dir }}/.."
+    required_digest: '^sha256:[0-9a-f]{64}$'
+    repo_pattern: '^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)+$'
+    verify_only: false
+    render_only: false
+  tasks:
+    - name: Require an explicit immutable manager image
+      ansible.builtin.assert:
+        that:
+          - dev_operator.split('@') | length == 2
+          - dev_operator.split('@')[0] is match(repo_pattern)
+          - dev_operator.split('@')[1] is match(required_digest)
+          - not ansible_check_mode
+
+    - name: Check an existing CSV on request
+      ansible.builtin.include_tasks: tasks/check-manager.yml
+      vars:
+        csv_file: "{{ dev_csv }}"
+      when: verify_only | bool
+
+    - name: Prepare a standalone context
+      when: not verify_only | bool
+      block:
+        - name: Allocate a fresh build directory
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: csi-dev-
+          register: stage
+
+        - name: Copy only the bundle context
+          ansible.builtin.copy:
+            src: "{{ source }}/{{ item }}"
+            dest: "{{ stage.path }}/"
+            mode: preserve
+          loop: [bundle, bundle.Dockerfile]
+
+        - name: Locate the development CSV
+          ansible.builtin.set_fact:
+            csv_name: alibaba-cloud-csi-operator.clusterserviceversion.yaml
+            manifests: "{{ stage.path }}/bundle/manifests"
+
+        - name: Read the committed manager references
+          ansible.builtin.include_tasks: tasks/check-manager.yml
+          vars:
+            csv_file: "{{ manifests }}/{{ csv_name }}"
+            check_source: true
+
+        - name: Replace all three pins only in the development copy
+          ansible.builtin.replace:
+            path: "{{ manifests }}/{{ csv_name }}"
+            regexp: "{{ manager_refs[0] | regex_escape }}"
+            replace: "{{ dev_operator }}"
+
+        - name: Verify staged references
+          ansible.builtin.include_tasks: tasks/check-manager.yml
+          vars:
+            csv_file: "{{ manifests }}/{{ csv_name }}"
+
+        - name: Report the isolated bundle directory
+          ansible.builtin.debug:
+            msg: "Rendered {{ stage.path }}/bundle with {{ dev_operator }}"
+
+        - name: Build and inspect the actual image
+          when: not render_only | bool
+          block:
+            - name: Require a dedicated development tag
+              ansible.builtin.assert:
+                that:
+                  - dev_bundle is match(repo_pattern[:-1] ~ ':dev-[A-Za-z0-9_.-]+$')
+                  - not dev_bundle.startswith('quay.io/samzhu/')
+
+            - name: Validate the staged bundle
+              ansible.builtin.command:
+                argv: [operator-sdk, bundle, validate, "{{ stage.path }}/bundle"]
+              changed_when: false
+
+            - name: Build only from the isolated directory
+              ansible.builtin.command:
+                argv: [podman, build, -f, bundle.Dockerfile, -t, "{{ dev_bundle }}", .]
+                chdir: "{{ stage.path }}"
+              changed_when: true
+
+            - name: Create a stopped container for inspection
+              ansible.builtin.command:
+                argv: [podman, create, --pull=never, "{{ dev_bundle }}", /unused]
+              register: scratch
+              changed_when: true
+
+            - name: Inspect the packaged CSV before any push
+              block:
+                - name: Extract the CSV from the local image
+                  ansible.builtin.command:
+                    argv: [podman, cp, "{{ scratch.stdout }}:/manifests/{{ csv_name }}", "{{ stage.path }}/built.yaml"]
+                  changed_when: true
+
+                - name: Verify the packaged manager digest
+                  ansible.builtin.include_tasks: tasks/check-manager.yml
+                  vars:
+                    csv_file: "{{ stage.path }}/built.yaml"
+              always:
+                - name: Remove only our inspection container
+                  ansible.builtin.command:
+                    argv: [podman, rm, "{{ scratch.stdout }}"]
+                  changed_when: true
+                  when: scratch.stdout is match('^[0-9a-f]{64}$')

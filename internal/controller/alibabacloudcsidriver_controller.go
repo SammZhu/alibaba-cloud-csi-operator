@@ -605,7 +605,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureDiskControllerDeployment(ctx con
 	tolerations := toCoreTolerations(cr.Spec.Controller.Tolerations)
 	if len(tolerations) == 0 {
 		tolerations = []corev1.Toleration{
-			{Key: "node-role.kubernetes.io/master", Effect: corev1.TaintEffectNoSchedule},
+			{Key: "node-role.kubernetes.io/master", Operator: corev1.TolerationOpEqual, Effect: corev1.TaintEffectNoSchedule},
 		}
 	}
 
@@ -937,7 +937,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureNASControllerDeployment(ctx cont
 	tolerations := toCoreTolerations(cr.Spec.Controller.Tolerations)
 	if len(tolerations) == 0 {
 		tolerations = []corev1.Toleration{
-			{Key: "node-role.kubernetes.io/master", Effect: corev1.TaintEffectNoSchedule},
+			{Key: "node-role.kubernetes.io/master", Operator: corev1.TolerationOpEqual, Effect: corev1.TaintEffectNoSchedule},
 		}
 	}
 
@@ -1402,6 +1402,9 @@ func buildConditions(allReady bool, err error) []csiv1alpha1.CSIDriverCondition 
 func toCoreTolerations(in []csiv1alpha1.TolerationSpec) []corev1.Toleration {
 	out := make([]corev1.Toleration, 0, len(in))
 	for _, t := range in {
+		if t.Operator == "" {
+			t.Operator = string(corev1.TolerationOpEqual)
+		}
 		out = append(out, corev1.Toleration{
 			Key:      t.Key,
 			Operator: corev1.TolerationOperator(t.Operator),

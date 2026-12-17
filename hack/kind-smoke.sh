@@ -224,6 +224,25 @@ rv2="$(kubectl get alicsid cluster -o jsonpath='{.metadata.resourceVersion}')"
 [[ "$rv1" == "$rv2" ]] && ok "pending status writes settle" || bad "pending status keeps changing without a CR change"
 
 if [[ "${KEEP_CLUSTER:-}" != "1" ]]; then
+  echo "[assert] replace and clear scheduling fields on both controllers"
+  kubectl patch alicsid cluster --type=merge -p '{"spec":{"controller":{"nodeSelector":{"old":"yes"}}}}'
+  for backend in disk nas; do
+    kubectl -n kube-system wait "deploy/csi-$backend-controller" --for=jsonpath='{.spec.template.spec.nodeSelector.old}'=yes --timeout=60s
+  done
+  kubectl patch alicsid cluster --type=json -p='[{"op":"replace","path":"/spec/controller/nodeSelector","value":{"new":"yes"}}]'
+  for backend in disk nas; do
+    kubectl -n kube-system wait "deploy/csi-$backend-controller" --for=jsonpath='{.spec.template.spec.nodeSelector.new}'=yes --timeout=60s
+    [[ -z "$(kubectl -n kube-system get "deploy/csi-$backend-controller" -o jsonpath='{.spec.template.spec.nodeSelector.old}')" ]] || bad "stale selector"
+  done
+  kubectl patch alicsid cluster --type=merge -p '{"spec":{"controller":{"nodeSelector":null}}}'
+  for backend in disk nas; do
+    for _ in $(seq 1 30); do
+      remaining="$(kubectl -n kube-system get "deploy/csi-$backend-controller" -o jsonpath='{.spec.template.spec.nodeSelector.new}')"
+      [[ -z "$remaining" ]] && break
+      sleep 2
+    done
+    [[ -z "$remaining" ]] || bad "selector removal failed"
+  done
   echo "[assert] class updates and guarded removal"
   kubectl patch alicsid cluster --type=json -p='[{"op":"add","path":"/spec/disk/storageClasses/0/allowVolumeExpansion","value":false}]'
   kubectl wait sc/alicloud-disk-essd --for=jsonpath='{.allowVolumeExpansion}'=false --timeout=60s

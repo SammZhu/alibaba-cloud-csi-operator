@@ -136,6 +136,16 @@ jobs:
       - name: Validate bundle
         run: operator-sdk bundle validate ./bundle --select-optional suite=operatorframework
 
+      - name: Test development bundle rendering and packaged CSV verification
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y podman python3-venv
+          python3 -m venv /tmp/dev-ansible
+          . /tmp/dev-ansible/bin/activate
+          python3 -m pip install ansible-core PyYAML
+          python3 hack/test-dev-bundle.py
+          ansible-playbook -i localhost, ansible/dev-bundle.yml -e dev_operator=registry.example.org/test/operator@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -e dev_bundle=registry.example.org/test/bundle:dev-ci
+
   # Builds the operator container image with podman and runs Red Hat preflight checks.
   # Requires QUAY_USERNAME / QUAY_PASSWORD secrets for push, and
   # PFLT_PYXIS_API_TOKEN + PFLT_CERTIFICATION_PROJECT_ID for preflight submission.

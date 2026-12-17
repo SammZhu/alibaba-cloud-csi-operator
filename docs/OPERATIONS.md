@@ -216,3 +216,55 @@ until separately audited. A later platform Phase 08 will reinstall the operator.
 Run `go test -count=1 ./internal/controller -run 'TestDelayedRetirement|TestProtection|TestCredentialRevisionRollout'`
 from the repository root. Fake clients hold workload, driver and service
 account finalizers, simulate a late PVC and resume across reconciler restarts. The credential test checks disk and NAS controllers and node plugins through rotation and rollback.
+
+## Replacing scheduling and environment settings
+
+For development builds, change the driver CR through its original manager.
+Use a full replacement or JSON Patch for a selector map. A merge patch
+adding a new key alone leaves the old key in the CR. Omitting the selector
+restores the master selector. An explicit empty map removes managed selector
+keys. Empty tolerations restore the controller default. When switching an
+extraEnv entry between a literal and a Secret reference, replace the whole
+entry. Keep only one source. Use Secret references for credentials.
+
+Check both controller templates and the node DaemonSets. Inspect environment
+variable names without printing literal values. Wait for observedGeneration,
+rollout completion and Available before proceeding. For rollback restore
+the saved CR through its original manager. Keep unrelated admission fields.
+
+```sh
+kubectl -n kube-system get deploy/csi-disk-controller deploy/csi-nas-controller -o custom-columns=NAME:.metadata.name,SELECTOR:.spec.template.spec.nodeSelector
+kubectl -n kube-system get deploy/csi-disk-controller deploy/csi-nas-controller ds/csi-disk-node ds/csi-nas-node -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.template.spec.containers[0].env[*].name}{"\n"}{end}'
+kubectl get alicsid cluster -o jsonpath='{.metadata.generation}{" "}{.status.observedGeneration}{" "}{.status.conditions}{"\n"}'
+```
+
+Only query enabled backends. Fields already orphaned by an older controller
+and missing from its managed manifest cannot be distinguished from external
+fields. Review these manually before changing the CR.
+
+## Development bundles
+
+From the repository root use a fully qualified, untagged operator repository
+and the exact sha256 digest from a Podman push receipt. For an offline
+render run the following with Ansible Core. No registry is contacted.
+
+```sh
+ansible-playbook -i localhost, ansible/dev-bundle.yml -e render_only=true \
+  -e "dev_operator=${OPERATOR_REPO:?}@${OPERATOR_DIGEST:?}"
+python3 hack/test-dev-bundle.py
+```
+
+The test uses Ansible Core and PyYAML with simulated Podman, operator-sdk
+and opm commands. For an actual local image build replace `-e render_only=true`
+with `-e "dev_bundle=${REGISTRY:?}/alibaba-cloud-csi-operator-bundle:dev-local"`.
+The [three-image workflow](../README.md#development-operator-bundle-and-catalog)
+also pushes the images. Stop if the CSV annotation, manager container or
+manager related image differs from the push digest. Use a fresh development
+tag after any interrupted publish. The playbook reports temporary paths for
+receipts and staged files. Inspect them before local cleanup.
+
+For offline controller checks run
+`go test ./internal/controller -run 'TestSchedulingAndEnvRemoval|TestLastManagedKeyRemoval'`.
+With local envtest binaries set KUBEBUILDER_ASSETS and run
+`go test -tags integration ./internal/controller -run TestAPIFieldRemoval`.
+Kind checks selector replacement against the API with `make demo`.

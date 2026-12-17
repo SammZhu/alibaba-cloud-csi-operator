@@ -1,0 +1,51 @@
+---
+- name: Verify the OLM SQLite catalog and its pinned bundle and operator
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require a single immutable operator and corresponding bundle
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - operator_ref is match('^[a-z0-9][a-z0-9.:/_-]+@sha256:[a-f0-9]{64}$')
+          - bundle_ref.split('@')[0] == operator_ref.split('@')[0] ~ '-bundle'
+          - bundle_ref is match('^[^@]+@sha256:[a-f0-9]{64}$')
+          - catalog_ref.split(':dev-')[0].split(':v')[0] == operator_ref.split('@')[0] ~ '-catalog'
+          - catalog_ref is match('^[a-z0-9][a-z0-9.:/_-]+:(dev-[a-zA-Z0-9._-]+|v[0-9]+[.][0-9]+[.][0-9]+)$')
+    - ansible.builtin.include_tasks: tasks/check-manager.yml
+      vars:
+        csv_file: "{{ manifest_path }}"
+        expected_operator: "{{ operator_ref }}"
+    - name: Allocate a private inspection directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: idx_dir
+    - name: Check the local catalog before publishing
+      block:
+        - name: Create a stopped container from this build
+          ansible.builtin.command:
+            argv: [podman, create, --pull=never, "{{ catalog_ref }}", /unused]
+          changed_when: true
+          register: idx_container
+        - name: Copy the opm database without starting the catalog
+          ansible.builtin.command:
+            argv: [podman, cp, "{{ idx_container.stdout }}:/database/index.db", "{{ idx_dir.path }}/index.db"]
+          changed_when: true
+        - name: Require exactly our package, bundle and embedded manager digest
+          ansible.builtin.command:
+            argv: [python3, "{{ playbook_dir }}/../hack/check-index.py", "{{ idx_dir.path }}/index.db",
+                   "{{ bundle_ref }}", "{{ operator_ref }}", "{{ _csv_name }}"]
+          vars:
+            _csv_name: "{{ (lookup('file', manifest_path) | from_yaml).metadata.name }}"
+          changed_when: false
+      always:
+        - name: Remove only this stopped container
+          ansible.builtin.command:
+            argv: [podman, rm, "{{ idx_container.stdout }}"]
+          when: idx_container.stdout | default('') is match('^[0-9a-f]{64}$')
+          changed_when: true
+        - name: Remove inspection directory
+          ansible.builtin.file:
+            path: "{{ idx_dir.path }}"
+            state: absent

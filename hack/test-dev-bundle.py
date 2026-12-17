@@ -29,24 +29,42 @@ if tool == "podman":
         shutil.copy(next(Path("bundle/manifests").glob("*.clusterserviceversion.yaml")), home/"packaged")
     elif args[0] == "create":
         print("e"*64)
+    elif args[0] == "cp" and args[1].endswith("/database/index.db"):
+        import sqlite3,json,yaml
+        csv = yaml.safe_load((home/"packaged").read_text())
+        name = csv["metadata"]["name"]
+        with sqlite3.connect(args[-1]) as db:
+            db.execute("CREATE TABLE operatorbundle(name, bundlepath, csv)")
+            db.execute("CREATE TABLE channel(package_name, name, head_operatorbundle_name)")
+            db.execute("INSERT INTO channel VALUES(?,?,?)",("alibaba-cloud-csi-operator","stable",name))
+            if os.environ.get("BREAK_INDEX") == "operator":
+                csv["spec"]["relatedImages"][0]["image"]="wrong"
+                csv["metadata"]["annotations"]["containerImage"]="wrong"
+            bundle = (home/"ref").read_text() if os.environ.get("BREAK_INDEX") != "bundle" else "wrong"
+            db.execute("INSERT INTO operatorbundle VALUES(?,?,?)",(name,bundle,json.dumps(csv)))
     elif args[0] == "cp":
         text = (home/"packaged").read_text()
         if os.environ.get("BREAK_CSV"):
             text = text.replace("sha256:"+"a"*64, "sha256:"+"f"*64, 1)
         Path(args[-1]).write_text(text)
+if tool == "opm":
+    (home/"ref").write_text(args[args.index("--bundles")+1])
 ''')
         f.chmod(0o700)
 
     env = dict(os.environ, PATH=tmp+os.pathsep+os.environ["PATH"], TMPDIR=tmp)
     cmd = ["ansible-playbook", "-i", "localhost,", "ansible/dev-images.yml",
            "-e", "dev_registry=registry.test:5000/team", "-e", "dev_tag=dev-test"]
-    for bad in (False, True):
+    for bad in ("", "csv", "operator", "bundle"):
         (work/"calls").write_text("")
-        result = subprocess.run(cmd, env=dict(env, BREAK_CSV="yes" if bad else ""), cwd=root,
+        result = subprocess.run(cmd, env=dict(env, BREAK_CSV="yes" if bad=="csv" else "", BREAK_INDEX=bad), cwd=root,
                                 capture_output=True, text=True, timeout=140)
         assert (result.returncode == 0) == (not bad), result.stdout[-2000:]+result.stderr[-300:]
         calls = (work/"calls").read_text()
-        if bad:
+        if bad in ("bundle", "operator"):
+            assert "Catalog " in result.stdout and "mismatch" in result.stdout, result.stdout[-2000:]
+            assert calls.count("podman push") == 2
+        elif bad:
             assert "Require three matching manager pins" in result.stdout and "opm index" not in calls
             assert calls.count("podman push") == 1 and "podman rm" in calls
         else:

@@ -72,11 +72,25 @@
                --bundles, "{{ dev_registry }}/alibaba-cloud-csi-operator-bundle@{{ bundle_digest }}"]
       changed_when: true
 
+- ansible.builtin.import_playbook: verify-index.yml
+  vars:
+    catalog_ref: "{{ dev_catalog }}"
+    bundle_ref: "{{ dev_registry }}/alibaba-cloud-csi-operator-bundle@{{ bundle_digest }}"
+    operator_ref: "{{ dev_operator }}"
+    manifest_path: "{{ stage.path }}/built.yaml"
+
+- name: Publish only the verified development catalog
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
     - name: Push the development catalog
       ansible.builtin.command:
         argv: [podman, push, "--digestfile={{ receipts.path }}/catalog", "{{ dev_catalog }}"]
       changed_when: true
 
+    - ansible.builtin.assert:
+        that: lookup('file', receipts.path ~ '/catalog') | trim is match('^sha256:[0-9a-f]{64}$')
     - name: Report the catalog and receipts
       ansible.builtin.debug:
         msg: "{{ dev_catalog }} uses {{ dev_operator }}. Push receipts are in {{ receipts.path }}."

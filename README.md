@@ -271,3 +271,12 @@ True
 Apache License 2.0
 
 See [platform release review](RELEASE.md#platform-release-review) before changing the deployed combination.
+
+### Offline recovery and OLM checks
+
+Follow [restart and rollback checks](docs/OPERATIONS.md#recovery-after-a-restart)
+from the repository root. The restart test covers Disk alone and Disk with NAS.
+`python3 hack/test-dev-bundle.py` uses local tool doubles and SQLite. Development
+and future release builds verify the catalog's stable head, immutable bundle
+path and embedded manager references before catalog push. Existing v0.1.16
+artifacts stay unchanged.

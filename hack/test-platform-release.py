@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
                GITHUB_REPOSITORY="component", GITHUB_SHA="a"*40)
     subprocess.run(["/bin/bash", "-ec", script], env=env, cwd=tmp, check=True)
     calls = Path(tmp, "calls").read_text().splitlines()
+    assert "add ansible/vars/images.yml scripts/build-mirror-tarball.sh custom_manifests/04-csi-catalogsource.yaml" in calls
     assert [x for x in calls if x.startswith("push")] == [
         "push origin HEAD:refs/heads/candidate/csi-v1.2.3-1-2"]
     assert any(x.startswith("pr create --repo SammZhu/alibaba-openshift --base main")

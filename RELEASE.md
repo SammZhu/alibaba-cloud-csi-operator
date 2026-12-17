@@ -153,3 +153,8 @@ Review both public and Apsara pins, retain any required downstream changes,
 and record live acceptance before merging. Rebase and retest overlapping
 proposals. Run `python3 hack/test-platform-release.py` at this repository root
 to exercise the push and draft commands with local stand-ins.
+
+When reviewing a platform candidate, compare the optional
+`custom_manifests/04-csi-catalogsource.yaml` reference with the catalog digest
+in `ansible/vars/images.yml`. The draft stages both files and the mirror script.
+The installer must support this pin before the next tagged release.

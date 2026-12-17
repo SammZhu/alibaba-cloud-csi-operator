@@ -162,6 +162,11 @@ func (r *AlibabaCloudCSIDriverReconciler) Reconcile(ctx context.Context, req ctr
 		return ctrl.Result{}, err
 	}
 
+	// Older CRDs may still allow additional drivers. Never attach a
+	// finalizer or touch shared resources for these objects.
+	if cr.Name != "cluster" || cr.UID == "" {
+		return ctrl.Result{}, fmt.Errorf("refusing driver %q: expected cluster with a server UID", cr.Name)
+	}
 	log.Info("Reconciling AlibabaCloudCSIDriver", "name", cr.Name)
 
 	deleting := !cr.DeletionTimestamp.IsZero()
@@ -1238,7 +1243,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureVolumeSnapshotClass(ctx context.
 			if err := r.live().Get(ctx, client.ObjectKeyFromObject(u), current); err != nil {
 				return err
 			}
-			if !metav1.IsControlledBy(current, cr) || current.Object["driver"] != driverName || current.Object["deletionPolicy"] != "Delete" {
+			if !ownedByDriver(current, cr) || current.Object["driver"] != driverName || current.Object["deletionPolicy"] != "Delete" {
 				return fmt.Errorf("conflicting snapshot class %s; choose a new name", className)
 			}
 			old := current.DeepCopy()

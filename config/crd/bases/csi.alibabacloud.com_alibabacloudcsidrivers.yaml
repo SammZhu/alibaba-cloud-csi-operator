@@ -520,6 +520,9 @@ spec:
                 type: boolean
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: driver name must be cluster
+          rule: self.metadata.name == 'cluster'
     served: true
     storage: true
     subresources:

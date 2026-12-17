@@ -58,6 +58,10 @@ also your local signal that a build is healthy.
 
 ## 2. Use it for real
 
+First run the [ownership checks](OPERATIONS.md#ownership-checks) on your intended
+cluster. The v0.1.16 image predates the development controller's refusal to
+adopt unowned resources.
+
 The recommended full-platform operation uses the companion Ansible project:
 from its `ansible/` directory run
 `ansible-playbook -i inventory.yml playbooks/site-post.yml`.

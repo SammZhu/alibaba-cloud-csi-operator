@@ -1,0 +1,25 @@
+---
+- name: Read the bundle manifest
+  ansible.builtin.slurp:
+    src: "{{ csv_file }}"
+  register: csv_bytes
+
+- name: Collect manager references by role
+  ansible.builtin.set_fact:
+    manager_refs: "{{ [_csv.metadata.annotations.containerImage] + _containers + _related }}"
+  vars:
+    _csv: "{{ csv_bytes.content | b64decode | from_yaml }}"
+    _containers: >-
+      {{ _csv.spec.install.spec.deployments | map(attribute='spec.template.spec.containers') | flatten
+         | selectattr('name', 'equalto', 'manager') | map(attribute='image') | list }}
+    _related: >-
+      {{ _csv.spec.relatedImages | selectattr('name', 'equalto', 'manager') | map(attribute='image') | list }}
+
+- name: Require three matching manager pins
+  ansible.builtin.assert:
+    that:
+      - manager_refs | length == 3
+      - manager_refs | unique(case_sensitive=true) | length == 1
+      - manager_refs[0] is match('^.+@sha256:[0-9a-f]{64}$')
+      - check_source | default(false) | bool or manager_refs[0] == dev_operator
+    fail_msg: The CSV metadata, deployment manager and related manager must all match the intended operator.

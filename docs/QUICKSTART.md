@@ -12,6 +12,8 @@ least of your time:
 
 ---
 
+For an isolated development catalog use the [Ansible build guide](OPERATIONS.md#development-bundles).
+
 ## 1. See it work in 5 minutes (no cloud account)
 
 This spins up a throwaway [kind](https://kind.sigs.k8s.io/) cluster, runs **this

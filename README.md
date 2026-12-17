@@ -204,28 +204,27 @@ against the same resources.
 > version bump and digest-pinning the bundle (`make bundle-pin-operator`). The
 > snippets below are for ad-hoc / dev image builds.
 
-### Three-layer image build
+### Development operator, bundle and catalog
 
-Images are tagged with the **operator's own semver** (`v0.1.x`) — which is
-independent of the bundled upstream CSI **driver** version (`v1.35.3`, set via
-the CR's `imageTag`). Don't confuse the two:
+From a Linux amd64 checkout use Ansible Core, Podman, operator-sdk v1.42.2
+and opm v1.55.0. Authenticate to your own sandbox registry first. This
+command **publishes three development images**. Use a fresh tag and an
+isolated catalog. The staged CSV retains the package version and channel
+and must never be mixed into a release index.
 
-```bash
-REGISTRY="${REGISTRY:?set REGISTRY to your writable registry/namespace}"
-VER=v0.0.0-dev   # use a unique development tag in your own registry
-
-# 1. Operator image
-make docker-build docker-push IMG=$REGISTRY/alibaba-cloud-csi-operator:$VER
-
-# 2. Bundle image (OLM metadata + CSV)
-make bundle-build bundle-push \
-  BUNDLE_IMG=$REGISTRY/alibaba-cloud-csi-operator-bundle:$VER
-
-# 3. Catalog image
-make catalog-build catalog-push \
-  CATALOG_IMG=$REGISTRY/alibaba-cloud-csi-operator-catalog:$VER \
-  BUNDLE_IMGS=$REGISTRY/alibaba-cloud-csi-operator-bundle:$VER
+```sh
+ansible-playbook -i localhost, ansible/dev-images.yml \
+  -e "dev_registry=${REGISTRY:?set registry/namespace}" \
+  -e "dev_tag=dev-$(git rev-parse --short HEAD)-$(date +%s)"
 ```
+
+The playbook pins the manager from the operator push receipt, checks all
+three CSV references inside the built image and indexes the pushed bundle
+by digest. For a local render without pushing anything see
+[development builds](docs/OPERATIONS.md#development-bundles).
+The committed bundle remains pinned to the release. The development
+controller also removes dropped workload fields, including replaced node
+selectors and old environment values. The v0.1.16 release predates this fix.
 
 ### Local development
 

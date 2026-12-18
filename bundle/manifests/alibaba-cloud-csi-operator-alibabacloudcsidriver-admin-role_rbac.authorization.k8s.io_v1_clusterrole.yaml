@@ -12,7 +12,14 @@ rules:
   resources:
   - alibabacloudcsidrivers
   verbs:
-  - '*'
+  - create
+  - delete
+  - deletecollection
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - csi.alibabacloud.com
   resources:

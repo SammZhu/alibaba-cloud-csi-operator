@@ -4,6 +4,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from olm_policy import check_csv
+
 
 def verify(path, bundle, operator, name):
     with sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro&immutable=1", uri=True) as db:
@@ -13,6 +15,7 @@ def verify(path, bundle, operator, name):
     if channels != [("alibaba-cloud-csi-operator", "stable", name)] or len(rows) != 1 or rows[0][:2] != (name, bundle):
         raise SystemExit("Catalog channel head or immutable bundle path mismatch")
     csv = json.loads(rows[0][2])
+    check_csv(csv)
     spec, meta = csv["spec"], csv["metadata"]
     managers = [c["image"] for d in spec["install"]["spec"]["deployments"]
                 for c in d["spec"]["template"]["spec"]["containers"] if c["name"] == "manager"]

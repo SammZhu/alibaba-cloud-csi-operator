@@ -11,11 +11,16 @@ credentials — you do **not** build or push images locally.
 
 ## 0. Pre-flight
 
+Install PyYAML and ansible-core for the [offline permissions checks](docs/OPERATIONS.md#olm-permissions).
+CI inspects the local bundle with `ansible/verify-bundle.yml` before the release
+bundle push and rechecks the embedded CSV in the index before catalog push.
 Run the unit suite from a clean checkout. Use a disposable kind cluster for
 the lifecycle smoke test. If API types change, regenerate and copy the CRD
 into bundle/manifests before reviewing the diff.
 
 ```sh
+python3 hack/olm_policy.py
+python3 hack/test-dev-bundle.py
 go vet ./...
 go test ./api/... ./cmd/... ./internal/...
 make test-kind-smoke

@@ -4,7 +4,7 @@ Get hands-on with the Alibaba Cloud CSI operator in the order that wastes the
 least of your time:
 
 1. **[See it work in ~5 minutes](#1-see-it-work-in-5-minutes-no-cloud-account)** — one command, on your laptop, **no Alibaba account and no storage spend**.
-2. **[Use it for real](#2-use-it-for-real)** — install it via OLM on an OpenShift cluster and provision real disk/NAS volumes.
+2. **[Use it for real](#2-use-it-for-real)** — deploy it using the companion Ansible project and provision real disk/NAS volumes.
 3. **[Pick the right project](#3-which-project-do-i-need)** — this operator is one piece; the worker plane and the full OpenShift-on-Alibaba install live in sibling repos.
 
 > **Unofficial, community-maintained.** Not affiliated with or endorsed by
@@ -64,10 +64,12 @@ First run the [ownership checks](OPERATIONS.md#ownership-checks) on your intende
 cluster. The v0.1.16 image predates the development controller's refusal to
 adopt unowned resources.
 
-The recommended full-platform operation uses the companion Ansible project:
-from its `ansible/` directory run
-`ansible-playbook -i inventory.yml playbooks/site-post.yml`.
-It deploys this operator with the rest of the worker plane.
+Use the companion [security and installation guide](https://github.com/SammZhu/alibaba-openshift/blob/main/docs/PLATFORM-SECURITY.md)
+for a new cluster. Phase 08 installs the operator directly. On a registered
+public installation with the dedicated Worker client already prepared, a full
+rerun from its `ansible/` directory uses
+`ansible-playbook -i inventory.yml playbooks/site-post.yml` and can reconcile
+worker pools. For a standalone catalog first [review OLM permissions](OPERATIONS.md#olm-permissions).
 
 For lower-level maintenance of an existing cluster, from THIS repository's root:
 

@@ -34,7 +34,7 @@
           changed_when: true
         - name: Require exactly our package, bundle and embedded manager digest
           ansible.builtin.command:
-            argv: [python3, "{{ playbook_dir }}/../hack/check-index.py", "{{ idx_dir.path }}/index.db",
+            argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/../hack/check-index.py", "{{ idx_dir.path }}/index.db",
                    "{{ bundle_ref }}", "{{ operator_ref }}", "{{ _csv_name }}"]
           vars:
             _csv_name: "{{ (lookup('file', manifest_path) | from_yaml).metadata.name }}"

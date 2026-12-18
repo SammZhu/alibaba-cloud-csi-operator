@@ -1,0 +1,35 @@
+---
+- name: Allocate a private bundle inspection directory
+  ansible.builtin.tempfile:
+    state: directory
+  register: inspection
+
+- name: Create a stopped container for inspection
+  ansible.builtin.command:
+    argv: [podman, create, --pull=never, "{{ inspect_image }}", /unused]
+  register: scratch
+  changed_when: true
+
+- name: Inspect every packaged manifest before pushing the bundle
+  block:
+    - name: Extract the manifests from the local image
+      ansible.builtin.command:
+        argv: [podman, cp, "{{ scratch.stdout }}:/manifests", "{{ inspection.path }}/manifests"]
+      changed_when: true
+
+    - name: Verify the packaged manager digest
+      ansible.builtin.include_tasks: check-manager.yml
+      vars:
+        csv_file: "{{ inspection.path }}/manifests/alibaba-cloud-csi-operator.clusterserviceversion.yaml"
+        expected_operator: "{{ inspect_operator }}"
+
+    - name: Check all packaged permissions, ownership and helper roles
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/../hack/olm_policy.py", "{{ inspection.path }}/manifests"]
+      changed_when: false
+  always:
+    - name: Remove only our stopped container
+      ansible.builtin.command:
+        argv: [podman, rm, "{{ scratch.stdout }}"]
+      changed_when: true
+      when: scratch.stdout is match('^[0-9a-f]{64}$')

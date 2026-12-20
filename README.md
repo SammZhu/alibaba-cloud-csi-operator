@@ -1,5 +1,7 @@
 # alibaba-cloud-csi-operator
 
+For AEVP source qualification see [candidate verification](docs/OPERATIONS.md#aevp-candidate-verification).
+
 **Operator v0.1.16** ships Linux amd64 images on Quay under
 `quay.io/samzhu/alibaba-cloud-csi-operator` with the same tag for the
 `-bundle` and `-catalog` repositories. The upstream plugin stays at v1.35.3.

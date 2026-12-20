@@ -26,6 +26,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Verify AEVP candidate schema and protection tests
+        run: |
+          python3 -m pip install 'ansible-core>=2.18,<2.19'
+          ansible-playbook -i localhost, ansible/verify-candidate.yml -e "expected_source=$GITHUB_SHA"
+
       - name: Check platform release proposal
         run: python3 hack/test-platform-release.py
 

@@ -1,0 +1,57 @@
+---
+- name: Verify the csi source candidate without publishing images
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    root: "{{ playbook_dir | dirname }}"
+    crd: config/crd/bases/csi.alibabacloud.com_alibabacloudcsidrivers.yaml
+    cases:
+      - TestForeignObjectsSurviveRetryAndUninstall
+      - TestProtection
+      - TestDelayedRetirement
+      - TestRestartWithSnapshotAndCredentialRollback
+  tasks:
+    - name: Require an immutable source checkout
+      ansible.builtin.command:
+        argv: [git, rev-parse, HEAD]
+        chdir: "{{ root }}"
+      register: head
+      changed_when: false
+    - name: Refuse uncommitted controller or schema changes
+      ansible.builtin.command:
+        argv: [git, status, --porcelain, --untracked-files=all, --, internal, api, config, go.mod, go.sum]
+        chdir: "{{ root }}"
+      register: dirty
+      changed_when: false
+    - name: Bind the public schema to the reviewed digest
+      ansible.builtin.stat:
+        path: "{{ root }}/{{ crd }}"
+        checksum_algorithm: sha256
+      register: schema
+    - ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - head.stdout == expected_source
+          - dirty.stdout == ''
+          - schema.stat.isreg and not schema.stat.islnk
+          - schema.stat.checksum == '8f4640003813e615c567605da3ee3780c7bf90eef2052ed786f42d4126a5457f'
+    - name: Exercise the candidate safety cases without cluster access
+      ansible.builtin.command:
+        argv: [go, test, -mod=readonly, -count=1, -v, -run, "^({{ cases | join('|') }})$", ./internal/controller]
+        chdir: "{{ root }}"
+      changed_when: false
+      register: suite
+    - name: Reject renamed or skipped cases even when go test returned success
+      ansible.builtin.assert:
+        that: "('--- PASS: ' ~ item ~ ' (') in suite.stdout"
+      loop: "{{ cases }}"
+    - name: Report source evidence only
+      ansible.builtin.debug:
+        msg:
+          component: csi
+          source: "{{ head.stdout }}"
+          schema: "{{ schema.stat.checksum }}"
+          cases: "{{ cases }}"
+          live: false
+          imageVerified: false

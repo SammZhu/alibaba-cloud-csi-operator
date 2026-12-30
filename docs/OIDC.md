@@ -1,6 +1,6 @@
 # CSI workload identity for OpenShift
 
-Development feature, tested offline only. The released operator does not implement this field. See the [Ansible deployment and recovery guide](https://github.com/SammZhu/alibaba-openshift/blob/feat/p2-component-ram-roles/docs/OIDC-CSI.md). Use that entry point for an existing, registered, non-OLM public cloud installation. Upgrade the schema and manager together using separately reviewed artifacts before migration. The playbook checks the installed manager digest. It neither publishes images nor upgrades a release.
+Development feature, tested offline only. The released operator does not implement this field. See the [Ansible deployment and recovery guide](https://github.com/SammZhu/alibaba-openshift/blob/1f430f3ac4afe1b0d1b2d155f0ac80b79ca737dd/docs/OIDC-CSI.md). Use that entry point for an existing, registered, non-OLM public cloud installation. Upgrade the schema and manager together using separately reviewed artifacts before migration. The playbook checks the installed manager digest. It neither publishes images nor upgrades a release.
 
 ## Credential consumers
 

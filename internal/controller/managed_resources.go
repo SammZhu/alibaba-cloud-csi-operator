@@ -223,6 +223,11 @@ func (r *AlibabaCloudCSIDriverReconciler) createOrUpdate(ctx context.Context, cr
 			return err
 		}
 		merged := mergeManifest(current, desired, previous).(map[string]interface{})
+		if cr.Spec.Auth.OIDC != nil && cr.Spec.Auth.OIDC.Phase == "Active" {
+			if err := checkMergedIdentity(desired, merged); err != nil {
+				return err
+			}
+		}
 		meta := merged["metadata"].(map[string]interface{})
 		// The merge can preserve an unmanaged annotation map by reference.
 		// Copy it before adding our record so the no-op comparison still sees

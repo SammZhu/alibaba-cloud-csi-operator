@@ -1,5 +1,7 @@
 # CSI reconciliation and recovery
 
+> [Optional CSI workload identity](OIDC.md) is a source candidate for the public cloud. Legacy authentication remains the default. Use the Ansible migration and rollback flow for OIDC before any downgrade or retirement. Offline tests only.
+
 Before upgrading from v0.1.15, compare existing disk and NAS workloads to the CR.
 Resolve unintended enabled=false settings first. After rollout, verify the
 protection finalizer and current observedGeneration before any retirement.

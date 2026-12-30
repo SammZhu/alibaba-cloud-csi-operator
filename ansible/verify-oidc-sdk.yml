@@ -1,0 +1,66 @@
+---
+- name: Verify the pinned driver credential SDK with a private test copy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    GOPROXY: "off"
+    GOSUMDB: "off"
+    GOWORK: "off"
+    GOTOOLCHAIN: local
+  tasks:
+    - name: Locate the cached driver dependency
+      ansible.builtin.command:
+        argv: [go, mod, download, -json, github.com/aliyun/credentials-go@v1.4.10]
+      register: sdk
+      changed_when: false
+
+    - name: Require the driver go.sum checksum
+      ansible.builtin.assert:
+        that: (sdk.stdout | from_json).Sum == 'h1:4PtFGTW6eMpKd8YUNL6yVh52c/3PZdEOklELEbn2ui8='
+
+    - name: Allocate a private directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: scratch
+
+    - name: Check SDK behavior without modifying the module cache
+      vars:
+        module_dir: "{{ scratch.path }}/sdk"
+        injected: "{{ module_dir }}/credentials/providers/csi_rotation_test.go"
+      block:
+        - name: Copy the immutable dependency into the temporary directory
+          ansible.builtin.command:
+            argv: [cp, -R, "{{ (sdk.stdout | from_json).Dir }}", "{{ module_dir }}"]
+          changed_when: true
+
+        - name: Allow a test file in the private copy
+          ansible.builtin.file:
+            path: "{{ module_dir }}"
+            state: directory
+            mode: "u+rwX"
+            recurse: true
+
+        - name: Install only the synthetic SDK test
+          ansible.builtin.copy:
+            dest: "{{ injected }}"
+            mode: "0600"
+            src: "{{ playbook_dir }}/oidc_sdk_test.go.txt"
+
+        - name: Run only the stubbed SDK test
+          ansible.builtin.command:
+            chdir: "{{ module_dir }}"
+            argv: [go, test, -mod=readonly, -count=1, -v,
+                   -run, ^TestCSIRotationOffline$, ./credentials/providers]
+          register: sdk_test
+          changed_when: false
+          no_log: true
+
+        - name: Require the named test to pass
+          ansible.builtin.assert:
+            that: "'--- PASS: TestCSIRotationOffline (' in sdk_test.stdout"
+      always:
+        - name: Remove only the test copy
+          ansible.builtin.file:
+            path: "{{ scratch.path }}"
+            state: absent

@@ -1,0 +1,62 @@
+package providers
+
+import (
+	"encoding/json"
+	httputil "github.com/aliyun/credentials-go/credentials/internal/http"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestCSIRotationOffline(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/projected"
+	t.Setenv("HOME", dir)
+	for key, value := range map[string]string{
+		"ALIBABA_CLOUD_ACCESS_KEY_ID": "", "ALIBABA_CLOUD_ACCESS_KEY_SECRET": "", "ALIBABA_CLOUD_CREDENTIALS_URI": "",
+		"ALIBABA_CLOUD_ROLE_ARN": "fixture-role", "ALIBABA_CLOUD_OIDC_PROVIDER_ARN": "fixture-provider",
+		"ALIBABA_CLOUD_OIDC_TOKEN_FILE": path, "ALIBABA_CLOUD_CREDENTIALS_FILE": dir + "/missing",
+		"ALIBABA_CLOUD_CLI_PROFILE_DISABLED": "true", "ALIBABA_CLOUD_ECS_METADATA_DISABLED": "true",
+		"ALIBABA_CLOUD_STS_REGION": "cn-wulanchabu", "ALIBABA_CLOUD_VPC_ENDPOINT_ENABLED": "true",
+	} {
+		t.Setenv(key, value)
+	}
+	original := httpDo
+	defer func() { httpDo = original }()
+	calls := 0
+	expected := "first"
+	httpDo = func(req *httputil.Request) (*httputil.Response, error) {
+		calls++
+		if req.Host != "sts-vpc.cn-wulanchabu.aliyuncs.com" || req.Protocol != "https" || req.Method != "POST" ||
+			req.Queries["Action"] != "AssumeRoleWithOIDC" || req.Form["OIDCToken"] != expected ||
+			req.Form["RoleArn"] != "fixture-role" || req.Form["OIDCProviderArn"] != "fixture-provider" || req.Form["RoleSessionName"] == "" {
+			t.Fatal("unexpected request or fallback")
+		}
+		if calls > 2 {
+			return &httputil.Response{StatusCode: 403}, nil
+		}
+		expiry := time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
+		body, _ := json.Marshal(map[string]interface{}{"Credentials": map[string]string{
+			"AccessKeyId": "fixture", "AccessKeySecret": "fixture", "SecurityToken": expected, "Expiration": expiry}})
+		return &httputil.Response{StatusCode: 200, Body: body}, nil
+	}
+	p := NewDefaultCredentialsProvider()
+	for _, value := range []string{"first", "rotated"} {
+		expected = value
+		if os.WriteFile(path, []byte(value), 0600) != nil {
+			t.Fatal("fixture write")
+		}
+		c, err := p.GetCredentials()
+		if err != nil || c == nil || c.SecurityToken != value {
+			t.Fatal("credential refresh failed")
+		}
+	}
+	for _, provider := range []*DefaultCredentialsProvider{p, NewDefaultCredentialsProvider()} {
+		if c, err := provider.GetCredentials(); err == nil || c != nil {
+			t.Fatal("denial fell back")
+		}
+	}
+	if calls != 4 {
+		t.Fatal("unexpected call count")
+	}
+}

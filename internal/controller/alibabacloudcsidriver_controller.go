@@ -178,6 +178,9 @@ func (r *AlibabaCloudCSIDriverReconciler) Reconcile(ctx context.Context, req ctr
 		}
 	}
 	var reconcileErr error
+	if !deleting {
+		reconcileErr = validateIdentity(&cr)
+	}
 	if deleting {
 		if !controllerutil.ContainsFinalizer(&cr, protection) {
 			return ctrl.Result{}, nil
@@ -348,6 +351,12 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureRBAC(ctx context.Context, cr *cs
 	if err := r.ensureServiceAccount(ctx, cr); err != nil {
 		return err
 	}
+	for _, name := range identityNames(cr) {
+		sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: operatorNamespace}}
+		if err := r.createOrUpdate(ctx, cr, sa); err != nil {
+			return err
+		}
+	}
 	if err := r.ensureClusterRole(ctx, cr); err != nil {
 		return err
 	}
@@ -414,7 +423,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureClusterRoleBinding(ctx context.C
 	crb := &rbacv1.ClusterRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: "alibaba-cloud-csi-binding"},
 		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: "alibaba-cloud-csi-role"},
-		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: serviceAccountName, Namespace: operatorNamespace}},
+		Subjects:   identitySubjects(cr, false),
 	}
 	return r.createOrUpdate(ctx, cr, crb)
 }
@@ -429,7 +438,7 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureSCCBinding(ctx context.Context, 
 			Kind:     "ClusterRole",
 			Name:     "system:openshift:scc:privileged",
 		},
-		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: serviceAccountName, Namespace: operatorNamespace}},
+		Subjects: identitySubjects(cr, true),
 	}
 	return r.createOrUpdate(ctx, cr, crb)
 }
@@ -702,6 +711,9 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureDiskControllerDeployment(ctx con
 		},
 	}
 
+	if err := injectIdentity(cr, deploy.Name, &deploy.Spec.Template.Spec); err != nil {
+		return err
+	}
 	return r.createOrUpdate(ctx, cr, deploy)
 }
 
@@ -821,6 +833,9 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureDiskNodeDaemonSet(ctx context.Co
 		},
 	}
 
+	if err := injectIdentity(cr, ds.Name, &ds.Spec.Template.Spec); err != nil {
+		return err
+	}
 	return r.createOrUpdate(ctx, cr, ds)
 }
 
@@ -1007,6 +1022,9 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureNASControllerDeployment(ctx cont
 		},
 	}
 
+	if err := injectIdentity(cr, deploy.Name, &deploy.Spec.Template.Spec); err != nil {
+		return err
+	}
 	return r.createOrUpdate(ctx, cr, deploy)
 }
 
@@ -1097,6 +1115,9 @@ func (r *AlibabaCloudCSIDriverReconciler) ensureNASNodeDaemonSet(ctx context.Con
 		},
 	}
 
+	if err := injectIdentity(cr, ds.Name, &ds.Spec.Template.Spec); err != nil {
+		return err
+	}
 	return r.createOrUpdate(ctx, cr, ds)
 }
 

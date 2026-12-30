@@ -11,6 +11,7 @@
       - TestProtection
       - TestDelayedRetirement
       - TestRestartWithSnapshotAndCredentialRollback
+      - TestWorkloadIdentity
   tasks:
     - name: Require an immutable source checkout
       ansible.builtin.command:
@@ -35,7 +36,7 @@
           - head.stdout == expected_source
           - dirty.stdout == ''
           - schema.stat.isreg and not schema.stat.islnk
-          - schema.stat.checksum == '8f4640003813e615c567605da3ee3780c7bf90eef2052ed786f42d4126a5457f'
+          - schema.stat.checksum == 'bf3c909056791f645cfe1fbf6138d99dfe4d201f24fce97330730a18daa34305'
     - name: Exercise the candidate safety cases without cluster access
       ansible.builtin.command:
         argv: [go, test, -mod=readonly, -count=1, -v, -run, "^({{ cases | join('|') }})$", ./internal/controller]

@@ -59,6 +59,40 @@ spec:
                 description: Auth configures how the CSI driver authenticates to Alibaba
                   Cloud APIs.
                 properties:
+                  oidc:
+                    description: OIDC is opt-in. Omit to preserve the existing credential
+                      chain.
+                    properties:
+                      account:
+                        pattern: ^[0-9]{16}$
+                        type: string
+                      clusterID:
+                        description: ClusterID is the registered OpenShift ClusterVersion
+                          UUID.
+                        type: string
+                      phase:
+                        description: Prepare stages service accounts without changing
+                          running credentials.
+                        enum:
+                        - Prepare
+                        - Active
+                        type: string
+                      pluginDigest:
+                        description: PluginDigest pins the reviewed upstream v1.35.3
+                          image.
+                        type: string
+                      stsRegion:
+                        type: string
+                      vpc:
+                        type: boolean
+                    required:
+                    - account
+                    - clusterID
+                    - phase
+                    - pluginDigest
+                    - stsRegion
+                    - vpc
+                    type: object
                   ramToken:
                     default: v2
                     description: |-

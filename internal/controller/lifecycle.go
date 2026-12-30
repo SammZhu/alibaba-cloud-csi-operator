@@ -253,12 +253,16 @@ func (r *AlibabaCloudCSIDriverReconciler) lifecycle(ctx context.Context, cr *api
 	if len(workloads) > 0 {
 		remove = workloads
 	} else if deleting && len(remove) == 0 {
-		for _, obj := range []client.Object{
+		shared := []client.Object{
 			&core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: serviceAccountName, Namespace: operatorNamespace}},
 			&rbac.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "alibaba-cloud-csi-role"}},
 			&rbac.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "alibaba-cloud-csi-binding"}},
 			&rbac.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "alibabacloud-csi-privileged"}},
-		} {
+		}
+		for _, name := range allIdentityNames {
+			shared = append(shared, &core.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: operatorNamespace}})
+		}
+		for _, obj := range shared {
 			err := r.live().Get(ctx, client.ObjectKeyFromObject(obj), obj)
 			if errors.IsNotFound(err) {
 				continue

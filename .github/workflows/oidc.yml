@@ -1,0 +1,42 @@
+name: CSI workload identity
+on:
+  push:
+    branches: [feat/p28-csi-oidc]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ansible/verify-oidc-sdk.yml'
+      - 'ansible/oidc_sdk_test.go.txt'
+      - 'internal/controller/oidc*.go'
+      - '.github/workflows/oidc.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Cache dependencies without any cloud credentials
+        run: |
+          python3 -m pip install 'ansible-core>=2.18,<2.19'
+          go mod download
+          go mod download github.com/aliyun/credentials-go@v1.4.10
+          cd "$(go env GOMODCACHE)/github.com/aliyun/credentials-go@v1.4.10"
+          go mod download
+      - name: Verify candidate and exercise simulated STS
+        env:
+          CGO_ENABLED: '0'
+          GOPROXY: 'off'
+        run: |
+          ansible-playbook -i localhost, ansible/verify-candidate.yml -e "expected_source=$GITHUB_SHA"
+          ansible-playbook -i localhost, ansible/verify-oidc-sdk.yml
+          go test -count=1 ./internal/... ./api/... ./cmd/...

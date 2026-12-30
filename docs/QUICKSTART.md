@@ -1,5 +1,7 @@
 # Quick Start
 
+> [Optional CSI workload identity](OIDC.md) is a source candidate for the public cloud. Legacy authentication remains the default. Use the Ansible migration and rollback flow for OIDC before any downgrade or retirement. Offline tests only.
+
 Get hands-on with the Alibaba Cloud CSI operator in the order that wastes the
 least of your time:
 

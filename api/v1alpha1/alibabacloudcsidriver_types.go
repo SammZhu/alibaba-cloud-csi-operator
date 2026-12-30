@@ -183,8 +183,26 @@ type OSSSpec struct {
 	Enabled bool `json:"enabled"`
 }
 
+// WorkloadIdentity binds each enabled backend and service to its own P2 role.
+type WorkloadIdentity struct {
+	// Prepare stages service accounts without changing running credentials.
+	// +kubebuilder:validation:Enum=Prepare;Active
+	Phase string `json:"phase"`
+	// +kubebuilder:validation:Pattern="^[0-9]{16}$"
+	Account string `json:"account"`
+	// ClusterID is the registered OpenShift ClusterVersion UUID.
+	ClusterID string `json:"clusterID"`
+	STSRegion string `json:"stsRegion"`
+	VPC       bool   `json:"vpc"`
+	// PluginDigest pins the reviewed upstream v1.35.3 image.
+	PluginDigest string `json:"pluginDigest"`
+}
+
 // AuthSpec configures the authentication method for the CSI driver to call Alibaba Cloud APIs.
 type AuthSpec struct {
+	// OIDC is opt-in. Omit to preserve the existing credential chain.
+	OIDC *WorkloadIdentity `json:"oidc,omitempty"`
+
 	// RAMToken specifies the ECS instance metadata token version used for RAM Role auth.
 	// Use "v2" (recommended, IMDSv2 with TTL) or "v1".
 	// +kubebuilder:default=v2

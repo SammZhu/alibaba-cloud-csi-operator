@@ -1,5 +1,7 @@
 # alibaba-cloud-csi-operator
 
+> [Optional CSI workload identity](docs/OIDC.md) is a source candidate for the public cloud. Legacy authentication remains the default. Use the Ansible migration and rollback flow for OIDC before any downgrade or retirement. Offline tests only.
+
 For AEVP source qualification see [candidate verification](docs/OPERATIONS.md#aevp-candidate-verification).
 
 **Operator v0.1.16** ships Linux amd64 images on Quay under

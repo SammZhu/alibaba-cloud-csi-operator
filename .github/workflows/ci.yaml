@@ -241,7 +241,7 @@ jobs:
       # check down into bash so the step always runs and no-ops on forks.
       # The source-only merge still builds and scans. Remote preflight requires a push.
       - name: Push operator image
-        if: github.event_name == 'push' && ((github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, '[local-image-only] Merge OIDC PR #45')) || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && ((github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, '[local-image-only] Merge OIDC PR-45')) || startsWith(github.ref, 'refs/tags/v'))
         env:
           QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
           QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
@@ -255,7 +255,7 @@ jobs:
           podman push ${{ steps.tags.outputs.image_latest }}
 
       - name: Install preflight
-        if: github.event_name == 'push' && ((github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, '[local-image-only] Merge OIDC PR #45')) || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && ((github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, '[local-image-only] Merge OIDC PR-45')) || startsWith(github.ref, 'refs/tags/v'))
         run: |
           curl -sSLo /usr/local/bin/preflight \
             "https://github.com/redhat-openshift-ecosystem/openshift-preflight/releases/latest/download/preflight-linux-amd64"
@@ -266,7 +266,7 @@ jobs:
       # NOTE: set PFLT_PYXIS_API_TOKEN and PFLT_CERTIFICATION_PROJECT_ID secrets
       # to enable --submit and upload results to Red Hat Connect.
       - name: Run preflight check container (local, no submission)
-        if: github.event_name == 'push' && ((github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, '[local-image-only] Merge OIDC PR #45')) || startsWith(github.ref, 'refs/tags/v'))
+        if: github.event_name == 'push' && ((github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, '[local-image-only] Merge OIDC PR-45')) || startsWith(github.ref, 'refs/tags/v'))
         env:
           DOCKER_CONFIG: /tmp/empty-docker-config
         run: |
